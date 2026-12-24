@@ -58,9 +58,12 @@ const KINDS = {
   pc:       { label: 'PC', prefix: 'PC', ports: [['FastEthernet0', 'eth']] },
   laptop:   { label: 'Laptop', prefix: 'Laptop', ports: [['FastEthernet0', 'eth']] },
   server:   { label: 'Server', prefix: 'Server', ports: [['FastEthernet0', 'eth']] },
+  phone:    { label: 'Smartphone', prefix: 'Phone', ports: [['FastEthernet0', 'eth']] },
+  iot:      { label: 'IoT device', prefix: 'Thing', ports: [['FastEthernet0', 'eth']] },
+  ipphone:  { label: 'IP phone', prefix: 'IPPhone', ports: [['FastEthernet0', 'eth'], ['PC', 'eth']] },
   hub:      { label: 'Hub', prefix: 'Hub', ports: range(8, i => ['Port' + i, 'eth']) },
 };
-const isHost = d => d.kind === 'pc' || d.kind === 'laptop' || d.kind === 'server';
+const HOSTS = ['pc', 'laptop', 'server', 'phone', 'iot', 'ipphone'], isHost = d => HOSTS.includes(d.kind);
 const isSwitch = d => d.kind === 'switch' || d.kind === 'l3switch';
 const isIos = d => d.kind === 'router' || isSwitch(d);
 const short = n => n.replace('GigabitEthernet', 'Gi').replace('FastEthernet', 'Fa').replace('Ethernet', 'Et').replace('Serial', 'Se').replace('Loopback', 'Lo').replace('Vlan', 'Vl').replace('Port-channel', 'Po');
@@ -73,9 +76,9 @@ const newConf = kind => ({
   hostname: null, ipRouting: kind === 'router', v6Routing: false, vlans: { 1: { name: 'default' } }, statics: [], ospf: {}, acls: {},
   nat: { statics: [], pools: {}, rules: [] }, dhcp: { pools: {}, excluded: [] }, users: {}, enableSecret: null, enablePassword: null,
   lines: { con: {}, vty: {} }, banner: null, domain: null, domainLookup: true, rsa: 0, sshVersion: null, stp: { mode: 'pvst', prio: {}, off: {}, pfDefault: false, guardDefault: false },
-  gateway: null, nameServers: [], cdp: true, lldp: false, passEnc: false, misc: [],
+  gateway: null, nameServers: [], cdp: true, lldp: false, passEnc: false, misc: [], cme: { on: false, src: null, maxE: 0, maxDn: 0, auto: [], dns: {}, phones: {} },
 });
-const newRt = () => ({ mac: new Map(), arp: new Map(), nat: [], bind: new Map(), rib: [], stp: {}, ospf: {}, hsrp: {}, pend: new Map(), log: [], bootAt: Date.now() });
+const newRt = () => ({ mac: new Map(), arp: new Map(), nat: [], bind: new Map(), rib: [], stp: {}, ospf: {}, hsrp: {}, pend: new Map(), reg: new Map(), log: [], bootAt: Date.now() });
 
 class Net {
   constructor() {
@@ -88,18 +91,20 @@ class Net {
   get(id) { return this.devs.get(id); }
   byName(n) { for (const d of this.devs.values()) if (d.name.toLowerCase() === String(n).toLowerCase()) return d; return null; }
   freeName(kind) { const p = KINDS[kind].prefix; let i = 1; while (this.byName(p + i)) i++; return p + i; }
+  /* the same drawn port always gets the same address, so saved labs, sticky MACs and phone registrations stay valid */
+  macOf(seed) { let a = 0x811c9dc5; for (const c of seed) a = Math.imul(a ^ c.charCodeAt(0), 0x01000193); a ^= a >>> 16; a = Math.imul(a, 0x85ebca6b); a ^= a >>> 13; a = Math.imul(a, 0xc2b2ae35); a = (a ^ a >>> 16) >>> 0; const h = a.toString(16).padStart(8, '0'); return `0050.${h.slice(0, 4)}.${h.slice(4)}`; }
   makeIf(d, name, kind) {
-    const i = { name, kind, dev: d.id, mac: this.newMac(), shutdown: false, desc: '', ip: null, len: 0, dhcp: false, v6: [], v6on: false, link: null, up: false, err: null, l2: false,
+    const i = { name, kind, dev: d.id, mac: d.seed ? this.macOf(d.seed + '|' + name) : this.newMac(), shutdown: false, desc: '', ip: null, len: 0, dhcp: false, v6: [], v6on: false, link: null, up: false, err: null, l2: false,
       helper: [], aclIn: null, aclOut: null, nat: null, encap: null, native: false, ospf: null, ospfCost: null, ospfPrio: 1, ospfNet: null, hello: null, dead: null, hsrp: {}, ch: null, po: null, members: [],
       serialEncap: 'hdlc', bandwidth: null, clock: null, cdp: true, rx: 0, tx: 0, sw: newSw(), speed: null, duplex: null, trunk: false };
     d.ifs[name] = i; return i;
   }
-  add(kind, name, x = 0, y = 0, on = true) {
+  add(kind, name, x = 0, y = 0, on = true, seed = null) {
     if (!KINDS[kind]) throw new Error('unknown kind ' + kind);
-    const d = { id: 'd' + (++this.ids), kind, name: name || this.freeName(kind), x, y, on, ifs: {}, c: newConf(kind), rt: newRt(), startup: null, tz: null };
+    const d = { id: 'd' + (++this.ids), seed, kind, name: name || this.freeName(kind), x, y, on, ifs: {}, c: newConf(kind), rt: newRt(), startup: null, tz: null };
     this.initIfs(d);
     if (isHost(d)) d.host = { gw: null, dns: null, mode: 'static', gw6: null,
-      svc: { http: kind === 'server', dns: false, dhcp: false }, page: '<h1>' + d.name + '</h1>\n<p>It works. This page came over the simulated network.</p>', records: [], pools: [] };
+      svc: { http: kind === 'server', dns: false, dhcp: false, iot: false }, page: '<h1>' + d.name + '</h1>\n<p>It works. This page came over the simulated network.</p>', records: [], pools: [] };
     this.devs.set(d.id, d); this.changed(); return d;
   }
   initIfs(d) {
@@ -143,6 +148,7 @@ class Net {
     for (const d of this.devs.values()) { for (const i of Object.values(d.ifs)) before.set(i, i.up); nbBefore.set(d, d.rt.ospfNb || []); }
     const all = [...this.devs.values()];
     for (const d of all) for (const i of Object.values(d.ifs)) { i.po = null; i.members = []; i.trunk = false; i.up = this.physUp(d, i); }
+    for (const d of all) if (d.kind === 'ipphone') { const p = this.peer(d.ifs.FastEthernet0); d.rt.vv = p && isSwitch(p.d) && p.i.l2 && p.i.sw.mode !== 'trunk' && p.i.sw.voice || null; }
     this.bpduGuard(all);
     this.bundle(all);
     for (const d of all) if (isSwitch(d)) for (const p of this.swPorts(d)) p.trunk = p.up && this.dtp(d, p);
@@ -156,7 +162,7 @@ class Net {
     for (const d of all) this.connected(d);
     this.ospf(all);
     for (const d of all) this.buildRib(d);
-    const sig = JSON.stringify(all.map(d => [d.id, d.on, Object.values(d.ifs).filter(i => i.up).map(i => [i.name, i.ip, i.len, i.l2, i.trunk, i.sw.access, i.sw.native, i.sw.allowed, i.v6, i.encap]), Object.entries(d.rt.stp).map(([v, s]) => [v, Object.entries(s.ports).map(([n, p]) => n + p.state)]), Object.entries(d.rt.hsrp).map(([k, h]) => k + h.state)]));
+    const sig = JSON.stringify(all.map(d => [d.id, d.on, Object.values(d.ifs).filter(i => i.up).map(i => [i.name, i.ip, i.len, i.l2, i.trunk, i.sw.access, i.sw.native, i.sw.allowed, i.sw.voice, i.v6, i.encap]), Object.entries(d.rt.stp).map(([v, s]) => [v, Object.entries(s.ports).map(([n, p]) => n + p.state)]), Object.entries(d.rt.hsrp).map(([k, h]) => k + h.state)]));
     if (sig !== this.sig) { this.sig = sig; for (const d of all) { d.rt.mac.clear(); d.rt.arp.clear(); } }
     for (const d of all) if (isIos(d) && d.on) {
       for (const i of Object.values(d.ifs)) if (before.has(i) && before.get(i) !== i.up) {
@@ -213,7 +219,10 @@ class Net {
     const o = this.logical(f.i).sw; if (p.sw.nonegotiate || o.nonegotiate) return false;
     return m === 'dynamic desirable' ? o.mode !== 'access' : (o.mode === 'trunk' || o.mode === 'dynamic desirable');
   }
-  carries(d, p, v) { return !!d.c.vlans[v] && (p.trunk ? (!p.sw.allowed || p.sw.allowed.includes(v)) : p.sw.access === v); }
+  carries(d, p, v) { return !!d.c.vlans[v] && (p.trunk ? (!p.sw.allowed || p.sw.allowed.includes(v)) : p.sw.access === v || this.voice(p, v)); }
+  /* a switch port talks to the phone in the voice VLAN with tags, to the PC behind it without */
+  voice(p, v) { if (p.trunk || p.sw.voice !== v || p.kind !== 'eth') return false; const f = this.peer(p); return !!f && f.d.kind === 'ipphone'; }
+  outTag(p, v) { return v !== (p.trunk ? p.sw.native : p.sw.access) ? v : null; }
   fwd(d, p, v) { const s = d.rt.stp[v]; if (!s) return true; const q = s.ports[p.name]; return !q || q.state === 'FWD'; }
   stp(all) {
     const sws = all.filter(d => isSwitch(d) && d.on); const vl = new Set();
@@ -266,7 +275,7 @@ class Net {
   neighbors(d, lif) {
     const out = [], seen = new Set(), todo = [];
     const emit = (i, tag) => { if (i && i.up) { const p = this.peer(i); if (p && p.i.up) todo.push([p.d, p.i, tag]); } };
-    const flood = (s, v, not) => { for (const p of this.swPorts(s)) if (p !== not && p.up && this.carries(s, p, v) && this.fwd(s, p, v)) emit(this.phys(p), p.trunk && v !== p.sw.native ? v : null); };
+    const flood = (s, v, not) => { for (const p of this.swPorts(s)) if (p !== not && p.up && this.carries(s, p, v) && this.fwd(s, p, v)) emit(this.phys(p), this.outTag(p, v)); };
     if (!lif.up) return out;
     if (lif.kind === 'svi') { const v = +lif.name.slice(4); seen.add(d.id + '|' + v); flood(d, v, null); }
     else if (lif.kind === 'sub') { const p = d.ifs[lif.name.split('.')[0]]; emit(this.phys(p), lif.native ? null : lif.encap); }
@@ -283,7 +292,7 @@ class Net {
     }
     return out;
   }
-  ingress(p, tag) { return p.trunk ? (tag == null ? p.sw.native : tag) : (tag == null || tag === p.sw.access ? p.sw.access : null); }
+  ingress(p, tag) { return p.trunk ? (tag == null ? p.sw.native : tag) : (tag == null || tag === p.sw.access ? p.sw.access : this.voice(p, tag) ? tag : null); }
   hsrp(all) {
     const done = new Set();
     for (const d of all) for (const i of Object.values(d.ifs)) for (const g of Object.keys(i.hsrp)) {
@@ -408,8 +417,7 @@ class Net {
   buildRib(d) {
     const cand = [...d.rt.conn];
     if (isHost(d)) {
-      const i = d.ifs.FastEthernet0;
-      for (const [f, gw] of [[4, d.host.gw], [6, d.host.gw6]]) if (gw && i.up) { const ok = f === 4 ? i.ip && inNet(gw, i.ip, i.len) : /^fe80/i.test(gw) || i.v6.some(a => inNet(gw, a.ip, a.len)); if (ok) cand.push({ fam: f, net: f === 4 ? '0.0.0.0' : '::', len: 0, code: 'S', ad: 1, metric: 0, nhs: [{ nh: gw, ifc: i }] }); }
+      for (const i of Object.values(d.ifs)) for (const [f, gw] of [[4, d.host.gw], [6, d.host.gw6]]) if (gw && i.up) { const ok = f === 4 ? i.ip && inNet(gw, i.ip, i.len) : /^fe80/i.test(gw) || i.v6.some(a => inNet(gw, a.ip, a.len)); if (ok) cand.push({ fam: f, net: f === 4 ? '0.0.0.0' : '::', len: 0, code: 'S', ad: 1, metric: 0, nhs: [{ nh: gw, ifc: i }] }); }
     } else {
       if (!d.c.ipRouting && d.c.gateway) { const r = this.resolveStatic(d, { fam: 4, nh: d.c.gateway }); if (r) cand.push({ fam: 4, net: '0.0.0.0', len: 0, code: 'S*', ad: 1, metric: 0, nhs: [r] }); }
       for (const s of d.c.statics) { if (s.fam === 4 && !d.c.ipRouting) continue; const r = this.resolveStatic(d, s); if (r) cand.push({ fam: s.fam, net: s.net, len: s.len, code: s.len ? 'S' : 'S*', ad: s.ad, metric: 0, nhs: [s.nh && !s.ifc ? { ...r, show: s.nh } : r], direct: r.direct }); }
@@ -438,6 +446,9 @@ class Net {
   rx(d, i, f) {
     if (!d.on || !i.up) return; i.rx++;
     if (d.kind === 'hub') { for (const o of Object.values(d.ifs)) if (o !== i) this.tx(d, o, f); return; }
+    if (d.kind === 'ipphone') { // a phone is a small switch: one port to the wall, one to a PC
+      const nic = d.ifs.FastEthernet0; if (i !== nic) return this.tx(d, nic, f); if (f.vlan === d.rt.vv) this.l3Rx(d, nic, { ...f, vlan: null }); if (f.vlan == null && f.dst !== nic.mac) this.tx(d, d.ifs.PC, f); return;
+    }
     if (i.l2) return this.swRx(d, i, f);
     const l = this.l3If(d, i, f.vlan); if (!l) return this.drop(d, `Tagged VLAN ${f.vlan} frame arrived on ${short(i.name)}, and nothing here is configured for that VLAN`, f);
     this.l3Rx(d, l, f);
@@ -470,13 +481,13 @@ class Net {
   }
   swTx(d, p, v, f) {
     let i = p; if (p.kind === 'po') { const h = parseInt(f.src.slice(-1), 16) ^ parseInt(f.dst.slice(-1), 16); i = p.members[h % p.members.length]; p.tx++; }
-    this.tx(d, i, { ...f, vlan: p.trunk && v !== p.sw.native ? v : null });
+    this.tx(d, i, { ...f, vlan: this.outTag(p, v) });
   }
   l3Tx(d, l, dst, type, data, src) {
     const f = { src: src || l.mac, dst, vlan: null, type, data };
     if (l.kind === 'svi') return this.swOut(d, +l.name.slice(4), f, null, dst === BCAST);
     if (l.kind === 'sub') return this.tx(d, this.phys(d.ifs[l.name.split('.')[0]]), { ...f, vlan: l.native ? null : l.encap });
-    this.tx(d, this.phys(l), f);
+    this.tx(d, this.phys(l), d.kind === 'ipphone' ? { ...f, vlan: d.rt.vv } : f);
   }
 
   /* ---------- layer 3 ---------- */
@@ -540,7 +551,7 @@ class Net {
     if (l.nat === 'outside') pkt = this.natIn(d, pkt);
     if (this.isLocal(d, l, pkt.dst)) return this.localIn(d, l, pkt);
     const v6 = fam(pkt.dst) === 6;
-    if (!isIos(d) || !(v6 ? d.c.v6Routing : d.c.ipRouting)) { if (pkt.dst !== '255.255.255.255' && isIos(d)) this.drop(d, `${d.name} is not routing${v6 ? ' IPv6 (ipv6 unicast-routing is off)' : ''}`, pkt); return; }
+    if (!(isIos(d) && (v6 ? d.c.v6Routing : d.c.ipRouting)) && !(d.host && d.host.forward && !v6)) { if (pkt.dst !== '255.255.255.255' && isIos(d)) this.drop(d, `${d.name} is not routing${v6 ? ' IPv6 (ipv6 unicast-routing is off)' : ''}`, pkt); return; }
     if (/^(22[4-9]|23\d)\./.test(pkt.dst) || /^ff/i.test(pkt.dst)) return;
     if (pkt.ttl <= 1) { this.drop(d, `TTL expired at ${d.name}`, pkt); return this.icmpErr(d, l, pkt, 'ttl-exceeded'); }
     const r = this.route(d, pkt.dst, this.hash(pkt));
@@ -627,13 +638,20 @@ class Net {
   wake(d, l, p) { const w = this.waiters.find(w => w.d === d && w.match(p)); if (w) w.fn(p, l); return !!w; }
   listens(d, p) {
     const port = p.l4.dport;
-    if (d.host) return d.host.svc.http && (port === 80 || port === 443);
+    if (d.host) return (d.host.svc.http && (port === 80 || port === 443)) || (d.host.svc.iot && port === 1883);
+    if (port === 2000) return d.c.cme.on && d.c.cme.src === p.dst;
     const v = d.c.lines.vty; if (port !== 22 && port !== 23) return false;
     if (v.accessClass && !this.acl(d, v.accessClass, p, true)) return false;
     const tr = v.transport || 'all'; if (port === 23) return tr === 'all' || tr.includes('telnet');
     return !!d.c.rsa && (tr === 'all' || tr.includes('ssh'));
   }
-  serve(d, p) { return d.host ? { status: 200, body: d.host.page } : { ok: true }; }
+  /* call control: a phone registers by its MAC address and gets its number, then asks for other numbers */
+  callManager(d, p, q) {
+    const c = d.c.cme, reg = d.rt.reg; if (q.dial) { const r = reg.get(q.dial); return { to: r && this.get(r.dev) ? r.dev : null }; }
+    let e = Object.values(c.phones).find(e => e.mac === q.mac); if (!e) { const n = Array.from({ length: c.maxE }, (_, i) => i + 1).find(i => !c.phones[i]), taken = Object.values(c.phones).map(e => e.dn), dn = c.auto.flatMap(([a, b]) => range(b - a + 1, i => a + i)).find(i => c.dns[i] && !taken.includes(i)); if (!n || !dn) return { number: null }; e = c.phones[n] = { mac: q.mac, dn, type: '7960' }; }
+    const number = e.dn && c.dns[e.dn] || null; for (const [k, r] of reg) if (r.dev === q.dev && k !== number) reg.delete(k); if (number) { if (!reg.has(number)) this.syslog(d, `%IPPHONE-6-REGISTER: ephone IP:${p.src} Socket:1 DeviceType:Phone has registered.`); reg.set(number, { dev: q.dev, ip: p.src, mac: q.mac }); } return { number };
+  }
+  serve(d, p) { const q = p.l4.data.req; if (p.l4.dport === 2000) return this.callManager(d, p, q); if (p.l4.dport === 1883) return { ok: true }; return d.host ? { status: 200, body: d.host.page } : { ok: true }; }
 
   /* ---------- DHCP ---------- */
   dhcpServer(d, l, p) {
@@ -650,18 +668,18 @@ class Net {
       if (!ip) return this.drop(d, `DHCP pool ${pool.name} has no free address`, p);
       b.set(ip, { mac: m.mac, t: Date.now() });
     }
-    const r = { op: 'reply', type: m.type === 'DISCOVER' ? 'OFFER' : 'ACK', mac: m.mac, xid: m.xid, giaddr: m.giaddr, ip, len: pool.len, gw: pool.gw || null, dns: pool.dns || null, domain: pool.domain || null, server: l.ip };
+    const r = { op: 'reply', type: m.type === 'DISCOVER' ? 'OFFER' : 'ACK', mac: m.mac, xid: m.xid, giaddr: m.giaddr, ip, len: pool.len, gw: pool.gw || null, dns: pool.dns || null, domain: pool.domain || null, tftp: pool.tftp || null, server: l.ip };
     if (m.giaddr) this.sendIp(d, { src: l.ip, dst: m.giaddr, proto: 'udp', l4: { sport: 67, dport: 67, data: r } });
     else this.l3Tx(d, l, BCAST, 'ipv4', { src: l.ip, dst: '255.255.255.255', ttl: 255, proto: 'udp', l4: { sport: 67, dport: 68, data: r } });
   }
   dhcp(d, i) {
     this.flow++; const xid = ++this.seq; let got = null, ack = null;
-    i.ip = null; i.len = 0; i.dhcpGw = null; if (d.host) { d.host.gw = null; d.host.dns = null; } this.changed();
+    i.ip = null; i.len = 0; i.dhcpGw = null; const main = !d.host || i.name === 'FastEthernet0' || !d.host.gw; if (d.host && main) { d.host.gw = null; d.host.dns = null; d.host.tftp = null; } this.changed();
     const send = (type, x) => this.l3Tx(d, i, BCAST, 'ipv4', { src: '0.0.0.0', dst: '255.255.255.255', ttl: 255, proto: 'udp', l4: { sport: 68, dport: 67, data: { op: 'request', type, mac: i.mac, xid, ...x } } });
     const w = { d, match: p => p.l4 && p.l4.dport === 68 && p.l4.data.xid === xid && p.l4.data.mac === i.mac, fn: p => { const m = p.l4.data; if (m.type === 'OFFER' && !got) { got = m; send('REQUEST', { want: m.ip }); } else if (m.type === 'ACK') ack = m; } };
     this.waiters.push(w); if (i.up) send('DISCOVER'); this.run(); this.waiters.splice(this.waiters.indexOf(w), 1);
-    if (ack) { i.ip = ack.ip; i.len = ack.len; if (d.host) { d.host.gw = ack.gw; d.host.dns = ack.dns; d.host.server = ack.server; } else i.dhcpGw = ack.gw; }
-    else if (d.host) { const h = parseInt(i.mac.slice(-4), 16); i.ip = `169.254.${(h >> 8) % 254 + 1}.${h & 255 || 1}`; i.len = 16; }
+    if (ack) { i.ip = ack.ip; i.len = ack.len; if (d.host) { if (main) d.host.gw = ack.gw; if (main || !d.host.dns) d.host.dns = ack.dns; d.host.server = ack.server; d.host.tftp = ack.tftp; } else i.dhcpGw = ack.gw; }
+    else if (d.host && i.up) { const h = parseInt(i.mac.slice(-4), 16); i.ip = `169.254.${(h >> 8) % 254 + 1}.${h & 255 || 1}`; i.len = 16; }
     this.changed(); return ack;
   }
   /* ---------- probes used by the CLI, the desktop apps and the lab checker ---------- */
@@ -712,7 +730,7 @@ function describe(f) {
     const l = p.l4, x = l.data || {};
     if (x.op) { proto = 'DHCP'; info = x.type[0] + x.type.slice(1).toLowerCase() + (x.ip ? ` ${x.ip}` : '') + (x.giaddr ? ` via relay ${x.giaddr}` : ''); }
     else if (x.dns) { proto = 'DNS'; info = x.dns === 'query' ? `Query A ${x.q}` : `Response ${x.q} is ${x.a || 'not found'}`; }
-    else { if (x.req || x.res) proto = { 80: 'HTTP', 443: 'HTTPS', 22: 'SSH', 23: 'Telnet' }[x.req ? l.dport : l.sport] || proto; info = `${l.sport} > ${l.dport} [${l.flags || ''}]` + (typeof x.req === 'string' ? ' ' + x.req : x.res && x.res.status ? ' 200 OK' : ''); }
+    else { if (x.req || x.res) proto = { 80: 'HTTP', 443: 'HTTPS', 22: 'SSH', 23: 'Telnet', 2000: 'SCCP', 1883: 'IoT' }[x.req ? l.dport : l.sport] || proto; info = `${l.sport} > ${l.dport} [${l.flags || ''}]` + (typeof x.req === 'string' ? ' ' + x.req : x.res && x.res.status ? ' 200 OK' : ''); }
   }
   return { proto, src: p.src, dst: p.dst, info };
 }

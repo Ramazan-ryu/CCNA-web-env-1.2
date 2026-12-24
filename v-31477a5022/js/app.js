@@ -1,4 +1,4 @@
-import { h, s, api, btn, icon, fill, field, select, toast, oops, run, dialog, confirmBox, menu, signedOut, STATIC } from './dom.js';
+import { h, s, api, btn, icon, iconOf, fill, field, select, toast, oops, run, dialog, confirmBox, menu, signedOut, STATIC } from './dom.js';
 import { t, setLang, firstLang, LANGS, lang, when, errText } from './i18n.js';
 import { openEditor, share, ROLES } from './editor.js';
 import { ACCEPT, importFile, exportLab } from './files.js';
@@ -34,7 +34,7 @@ function gate() {
 function art() { const N = [[60, 80, 'router'], [250, 50, 'router'], [155, 175, 'switch'], [45, 280, 'pc'], [165, 310, 'server'], [280, 265, 'pc'], [345, 150, 'firewall']], L = [[0, 1], [0, 2], [1, 2], [2, 3], [2, 4], [2, 5], [1, 6]]; return thumb(N.map(([x, y, role], i) => ({ x, y, role, id: i })), L, 'art'); }
 function thumb(nodes, links, cls = 'thumb') {
   if (!nodes.length) return h('div', { class: cls + ' none' }, icon('router', 34)); const xs = nodes.map(n => n.x), ys = nodes.map(n => n.y), w = Math.max(260, Math.max(...xs) - Math.min(...xs) + 90), hh = Math.max(150, Math.max(...ys) - Math.min(...ys) + 90), cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2, by = new Map(nodes.map(n => [n.id, n]));
-  return s('svg', { class: cls, viewBox: `${cx - w / 2} ${cy - hh / 2} ${w} ${hh}`, 'aria-hidden': 'true' }, links.filter(([a, b]) => by.has(a) && by.has(b)).map(([a, b]) => s('line', { x1: by.get(a).x, y1: by.get(a).y, x2: by.get(b).x, y2: by.get(b).y })), nodes.map(n => { const g = icon(n.role, 30); g.setAttribute('x', n.x - 15); g.setAttribute('y', n.y - 15); return s('g', {}, s('rect', { x: n.x - 23, y: n.y - 23, width: 46, height: 46, rx: 11 }), g); }));
+  return s('svg', { class: cls, viewBox: `${cx - w / 2} ${cy - hh / 2} ${w} ${hh}`, 'aria-hidden': 'true' }, links.filter(([a, b]) => by.has(a) && by.has(b)).map(([a, b]) => s('line', { x1: by.get(a).x, y1: by.get(a).y, x2: by.get(b).x, y2: by.get(b).y })), nodes.map(n => { const g = icon(iconOf(n), 30); g.setAttribute('x', n.x - 15); g.setAttribute('y', n.y - 15); return s('g', {}, s('rect', { x: n.x - 23, y: n.y - 23, width: 46, height: 46, rx: 11 }), g); }));
 }
 
 /* ---------- labs ---------- */
