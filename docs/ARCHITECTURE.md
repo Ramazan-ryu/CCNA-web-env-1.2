@@ -39,13 +39,14 @@ The browser never learns the EVE-NG address, account or console ports. (Administ
 
 ## Verified integration method
 
-Checked on 24 December 2026. **Sources:** [D] EVE-NG's [API how-to](https://www.eve-ng.net/index.php/how-to-eve-ng-api/), [U] the open-source [UNetLab code](https://github.com/dainok/unetlab) EVE-NG grew from, [S] the open-source [evengsdk](https://github.com/ttafsir/evengsdk) client, [C] the official cookbooks ([Community 6.3](https://www.eve-ng.net/wp-content/uploads/2025/04/EVE-CE-BOOK-6.3-2024.pdf), [Professional 6.6](https://www.eve-ng.net/wp-content/uploads/2024/05/EVE-PE-BOOK-6.6-2024.pdf)), [F] an EVE-NG forum post.
+Checked on 24 December 2026. **Sources:** [D] EVE-NG's [API how-to](https://www.eve-ng.net/index.php/how-to-eve-ng-api/), [U] the open-source [UNetLab code](https://github.com/dainok/unetlab) EVE-NG grew from, [S] the open-source [evengsdk](https://github.com/ttafsir/evengsdk) client, [C] the official cookbooks ([Community 6.3](https://www.eve-ng.net/wp-content/uploads/2025/04/EVE-CE-BOOK-6.3-2024.pdf), [Professional 6.6](https://www.eve-ng.net/wp-content/uploads/2024/05/EVE-PE-BOOK-6.6-2024.pdf)), [F] an EVE-NG forum post, [R] read on a real EVE-NG 6.2.0-4 Community server.
 
 | Need | Call | Source | Note |
 |---|---|---|---|
 | Sign in | `POST /api/auth/login` with `html5: -1` | D, S, F | `-1` asks for native consoles, so node URLs are `telnet://host:port` |
-| Health, version | `GET /api/status` | D | "PRO" in the version text means Professional |
-| Device types, images | `GET /api/list/templates/`, `/{template}` | D | Image list is in `options.image.list` |
+| Connection check | `GET /api/auth` | D, R | Light and quick |
+| Version, server load | `GET /api/status` | D, R | Optional. "PRO" in the version text means Professional |
+| Device types, images | `GET /api/list/templates/`, `/{template}` | D | Image list is in `options.image.list`. Types without an image end in `.missing` [R] |
 | Labs, folders | `/api/labs`, `/api/folders` | D | |
 | Nodes | `/api/labs/{path}/nodes` | D, U | Older releases return no id; the app then finds the node by name |
 | Cables | create a bridge, then `PUT .../nodes/{id}/interfaces` | U, S | `{"0": "5"}` joins port 0 to network 5, `{"1": "2:17"}` is a serial cable, `""` disconnects |
@@ -59,6 +60,7 @@ What this means for the design:
 - **"Started" is not proof.** Users report success answers for nodes that never start. The app shows "Starting" until the node list says running, and an error after 90 seconds.
 - **Start and stop are GET requests.** They are never retried automatically.
 - **One running lab on Community.** Console ports are `32768 + 128 x tenant + node id` [U], so two labs of one account would share ports.
+- **`/api/status` can hang.** On the real 6.2.0-4 server it did not answer within half a minute, while other calls worked. The app therefore asks for it rarely and in the background, and never treats it as proof that the server is offline.
 - **No file access.** The API cannot upload images or read permissions. The image page gives exact host commands instead, and a test start is the proof.
 
 EVE-NG does not publish a complete API reference, and its staff suggest watching the browser's own calls for the rest [F]. Rows without [D] can therefore differ between releases. When a call is refused, the app shows EVE-NG's own message.

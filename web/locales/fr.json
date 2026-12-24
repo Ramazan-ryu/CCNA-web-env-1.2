@@ -237,6 +237,7 @@
  "console.reconnecting": "Connexion interrompue. Reconnexion…",
  "console.closed": "La console est fermée.",
  "console.again": "Se reconnecter",
+ "health.noLoad": "EVE-NG n’a pas encore indiqué sa charge. Les labs et les consoles fonctionnent sans cela.",
  "img.text": "Types d’équipements et images tels que signalés par votre serveur EVE-NG. Cette application ne fournit jamais d’images de fabricants.",
  "img.loading": "Interrogation d’EVE-NG. Cela peut prendre un instant.",
  "img.verified": "Vérifiée : elle a démarré",

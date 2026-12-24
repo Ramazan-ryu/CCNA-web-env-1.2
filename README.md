@@ -42,7 +42,7 @@ Cisco Packet Tracer is not part of this: it has no server or API to connect to, 
 - Telnet consoles only. VNC and RDP nodes start normally, but the app says it cannot show their console.
 - EVE-NG Community runs one lab at a time through this app, because its console ports repeat between labs of one account.
 - Text boxes and pictures inside an imported `.unl` are listed as not imported.
-- Developed against EVE-NG's documentation, the open-source UNetLab code and a test double. **It has not yet been run against a live EVE-NG server.** Check your version first with the [acceptance list](docs/DEPLOYMENT.md#first-check-on-your-server).
+- Developed against EVE-NG's documentation, the open-source UNetLab code and a test double. On a real **EVE-NG 6.2.0-4 Community** server (24 December 2026) the sign-in check, network types, device types and node list were read and match. **Creating labs, starting nodes and consoles have not been run there yet**: use the [acceptance list](docs/DEPLOYMENT.md#first-check-on-your-server).
 
 ## Documents
 

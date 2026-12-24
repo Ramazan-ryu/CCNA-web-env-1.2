@@ -21,7 +21,7 @@ export class EveClient {
   }
   destroy() { this.agent.destroy(); }
 
-  raw(method, path, body) {
+  raw(method, path, body, wait = this.timeout) {
     return new Promise((resolve, reject) => {
       const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
       const headers = { Accept: 'application/json' };
@@ -36,8 +36,8 @@ export class EveClient {
         res.on('end', () => { clearTimeout(timer); resolve({ http: res.statusCode, text: Buffer.concat(chunks).toString('utf8'), location: res.headers.location }); });
         res.on('error', bad);
       });
-      const bad = e => { clearTimeout(timer); reject(e.timedOut ? new AppError('EVE_TIMEOUT', 504, { seconds: this.timeout / 1000 }) : TLS.test(e.code || '') ? new AppError('EVE_TLS', 502, {}, e.message) : new AppError('EVE_UNREACHABLE', 502, { host: this.base.host }, e.code || e.message)); };
-      const timer = setTimeout(() => req.destroy(Object.assign(new Error('timeout'), { timedOut: true })), this.timeout);
+      const bad = e => { clearTimeout(timer); reject(e.timedOut ? new AppError('EVE_TIMEOUT', 504, { seconds: wait / 1000 }) : TLS.test(e.code || '') ? new AppError('EVE_TLS', 502, {}, e.message) : new AppError('EVE_UNREACHABLE', 502, { host: this.base.host }, e.code || e.message)); };
+      const timer = setTimeout(() => req.destroy(Object.assign(new Error('timeout'), { timedOut: true })), wait);
       req.on('error', bad); if (data) req.write(data); req.end();
     });
   }
@@ -65,13 +65,13 @@ export class EveClient {
   }
 
   /** @param safe true only for reads without side effects: those are retried on network trouble. */
-  async call(method, path, body, { safe = false } = {}) {
+  async call(method, path, body, { safe = false, timeout } = {}) {
     let relogged = false;
     for (let attempt = 0; ; attempt++) {
       const t0 = Date.now();
       try {
         if (!this.loggedIn) await this.login();
-        const j = this.parse(await this.raw(method, path, body), path);
+        const j = this.parse(await this.raw(method, path, body, timeout), path);
         log.info('eve.call', { method, path, ms: Date.now() - t0 }); return j;
       } catch (e) {
         if (e.code === 'EVE_AUTH' && this.loggedIn && !relogged) { relogged = true; this.loggedIn = false; continue; } // EVE rejected the call without running it

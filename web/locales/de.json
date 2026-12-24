@@ -237,6 +237,7 @@
  "console.reconnecting": "Verbindung unterbrochen. Neuer Versuch…",
  "console.closed": "Die Konsole ist geschlossen.",
  "console.again": "Neu verbinden",
+ "health.noLoad": "EVE-NG hat seine Auslastung noch nicht gemeldet. Labs und Konsolen funktionieren trotzdem.",
  "img.text": "Gerätetypen und Images, wie Ihr EVE-NG-Server sie meldet. Diese App liefert keine Hersteller-Images.",
  "img.loading": "EVE-NG wird nach Gerätetypen gefragt. Das kann kurz dauern.",
  "img.verified": "Geprüft: gestartet",

@@ -237,6 +237,7 @@
  "console.reconnecting": "Əlaqə kəsildi. Yenidən qoşulur…",
  "console.closed": "Konsol bağlıdır.",
  "console.again": "Yenidən qoşul",
+ "health.noLoad": "EVE-NG hələ yükünü bildirməyib. Laboratoriyalar və konsollar bunsuz da işləyir.",
  "img.text": "EVE-NG serverinizin bildirdiyi cihaz növləri və imiclər. Bu tətbiq istehsalçı imicləri təqdim etmir.",
  "img.loading": "EVE-NG-dən cihaz növləri soruşulur. Bu bir az çəkə bilər.",
  "img.verified": "Təsdiqlənib: işə düşüb",

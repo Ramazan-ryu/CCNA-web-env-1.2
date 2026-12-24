@@ -14,7 +14,7 @@ async function until(fn, ms = 5000) { const end = Date.now() + ms; for (;;) { co
 
 async function world(t, eveOpt, setup = true) {
   const dir = mkdtempSync(join(tmpdir(), 'cwe-')), eve = await fakeEve(eveOpt); let code;
-  const app = createApp({ dataDir: dir, onSetupCode: c => { code = c; }, runtime: { startTimeout: 700, poll: 25 }, consoles: { linger: 400 } });
+  const app = createApp({ dataDir: dir, onSetupCode: c => { code = c; }, runtime: { startTimeout: 700, poll: 25, statusPatience: 200 }, consoles: { linger: 400 } });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${app.server.address().port}`;
   t.after(async () => { await app.close(); eve.close(); rmSync(dir, { recursive: true, force: true }); });
   const client = () => { let cookie = ''; const f = async (method, path, body, headers = {}) => { const r = await fetch(base + '/api' + path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), cookie, ...headers }, body: body ? JSON.stringify(body) : undefined }); const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0]; const text = await r.text(); let j; try { j = JSON.parse(text); } catch { j = text; } return { status: r.status, body: j, code: j && j.error && j.error.code, headers: r.headers }; }; f.cookie = () => cookie; return f; };
@@ -59,6 +59,17 @@ test('health: version, only real metrics, bad password, offline, expired session
   w.eve.st.session = null; w.app.rt.cache.clear(); h = (await w.admin('GET', '/eve/health')).body; assert.equal(h.state, 'ok'); assert.equal(w.eve.st.logins, 2);
   assert.equal((await w.admin('POST', '/settings/test', { password: 'wrong' })).code, 'EVE_AUTH');
   w.eve.st.down = true; w.app.rt.cache.clear(); h = (await w.admin('GET', '/eve/health')).body; assert.equal(h.error.code, 'EVE_UNREACHABLE'); w.eve.st.down = false; w.app.rt.cache.clear(); assert.equal((await w.admin('GET', '/eve/health')).body.state, 'ok');
+});
+
+test('a hanging /status does not make the server look offline or block work', async t => {
+  const w = await world(t, {}, false); w.eve.st.statusHangs = true; await w.admin('PUT', '/settings', { baseUrl: w.eve.url, username: 'svc', password: 'evepass' });
+  const h = (await w.admin('GET', '/eve/health')).body; assert.deepEqual([h.state, h.version, h.edition, Object.keys(h.metrics).length], ['ok', null, 'unknown', 0]);
+  const id = await make(w.admin); assert.equal((await w.admin('POST', `/labs/${id}/push`, {})).body.ok, true); assert.equal((await w.admin('POST', `/labs/${id}/start`, {})).body.ok, true); assert.equal(w.eve.st.calls.filter(c => c.endsWith('/status')).length, 1);
+});
+
+test('VPCS has exactly one port, though its template does not say so', async t => {
+  const w = await world(t), pc = (id, name) => ({ id, name, role: 'pc', x: 0, y: 0, template: 'vpcs', type: 'vpcs', ethernet: 4 }), v = (await w.admin('GET', '/eve/templates')).body.find(x => x.id === 'vpcs'); assert.deepEqual([v.defaults.ethernet, v.needsImage, v.status], [1, false, 'listed']);
+  const id = await make(w.admin, { nodes: [pc('a', 'PC1'), pc('b', 'PC2')], links: [{ id: 'l', kind: 'ethernet', a: { node: 'a', port: 0 }, b: { node: 'b', port: 1 } }] }); assert.ok((await w.admin('POST', `/labs/${id}/validate`, {})).body.issues.some(i => i.code === 'LINK_PORT_RANGE'));
 });
 
 test('templates report missing, listed, and verified only after a real start', async t => {

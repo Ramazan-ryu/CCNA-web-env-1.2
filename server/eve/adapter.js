@@ -13,15 +13,25 @@ export class EveAdapter {
   constructor(conf) { this.conf = conf; this.client = new EveClient(conf); this.info = null; }
   destroy() { this.client.destroy(); }
 
+  /**
+   * "Connected" means that the light /auth call works. /status can hang for a long time on a real server
+   * (seen on 6.2.0-4 Community) and hold up other calls, so it is asked rarely, in the background, and is optional.
+   */
   async health() {
-    const t0 = Date.now(), { data = {} } = await this.client.read('/status');
-    const version = data.version ? String(data.version) : null;
-    this.info = { version, edition: this.conf.edition && this.conf.edition !== 'auto' ? this.conf.edition : version ? (/pro/i.test(version) ? 'pro' : 'community') : 'unknown' };
-    const metrics = {}; // only what this server really reports
-    for (const k of ['cpu', 'mem', 'swap', 'disk', 'cached', 'iol', 'dynamips', 'qemu', 'docker', 'vpcs']) if (num(data[k]) !== null) metrics[k] = num(data[k]);
-    return { ...this.info, latency: Date.now() - t0, metrics };
+    const t0 = Date.now(); await this.client.read('/auth'); const latency = Date.now() - t0;
+    this.loadStatus(); await Promise.race([this.statusJob, new Promise(r => setTimeout(r, this.conf.statusPatience ?? 3000))]);
+    return { version: this.info ? this.info.version : null, edition: this.known(), latency, metrics: this.info ? this.info.metrics : {}, statusAt: this.info ? this.info.at : null };
   }
-  async edition() { if (!this.info) await this.health(); return this.info.edition; }
+  known() { return this.conf.edition && this.conf.edition !== 'auto' ? this.conf.edition : this.info ? this.info.edition : 'unknown'; }
+  loadStatus() {
+    if (this.statusJob || Date.now() < (this.nextStatus || 0)) return;
+    this.statusJob = this.client.call('GET', '/status', undefined, { timeout: 60000 }).then(({ data = {} }) => {
+      const version = data.version ? String(data.version) : null, metrics = {}; // only what this server really reports
+      for (const k of ['cpu', 'mem', 'swap', 'disk', 'cached', 'iol', 'dynamips', 'qemu', 'docker', 'vpcs']) if (num(data[k]) !== null) metrics[k] = num(data[k]);
+      this.info = { version, metrics, at: Date.now(), edition: version ? (/pro/i.test(version) ? 'pro' : 'community') : 'unknown' }; this.nextStatus = Date.now() + 120000;
+    }).catch(() => { this.nextStatus = Date.now() + 1800000; }).finally(() => { this.statusJob = null; });
+  }
+  async edition() { if (this.known() === 'unknown') { this.loadStatus(); await Promise.race([this.statusJob, new Promise(r => setTimeout(r, this.conf.statusPatience ?? 3000))]); } return this.known(); }
 
   /* ---- templates and images ---- */
   async templates() {
@@ -32,7 +42,7 @@ export class EveAdapter {
     const { data = {} } = await this.client.read('/list/templates/' + encodeURIComponent(id));
     const o = data.options || {}, val = k => o[k] ? o[k].value : undefined;
     return { id, type: data.type || 'qemu', description: String(data.description || id).replace(/\.(missing|hided)$/, ''), images: o.image ? values(o.image.list).map(([k, v]) => String(typeof v === 'string' ? v : k)).filter(Boolean) : [], needsImage: !!o.image,
-      defaults: { image: val('image') || null, ram: num(val('ram')), cpu: num(val('cpu')), ethernet: num(val('ethernet')), serial: num(val('serial')), nvram: num(val('nvram')), idlepc: val('idlepc') || null, icon: val('icon') || null, name: val('name') || null, console: val('console') || null } };
+      defaults: { image: val('image') || null, ram: num(val('ram')), cpu: num(val('cpu')), ethernet: data.type === 'vpcs' ? 1 : num(val('ethernet')), serial: num(val('serial')), nvram: num(val('nvram')), idlepc: val('idlepc') || null, icon: val('icon') || null, name: val('name') || null, console: val('console') || null } };
   }
   async networkTypes() { const { data } = await this.client.read('/list/networks'); return values(data).map(([id, label]) => ({ id, label: String(label) })); }
 

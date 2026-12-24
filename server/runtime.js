@@ -10,7 +10,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const DEFAULTS = { baseUrl: '', username: '', password: '', tlsMode: 'verify', ca: '', edition: 'auto', consoleHost: '', folder: '/NetLab', timeout: 15, maxRunningLabs: 1, maxRunningNodes: 20, maxNodesPerLab: 60 };
 
 export class Runtime {
-  constructor(db, box, opt = {}) { this.db = db; this.box = box; this.startTimeout = opt.startTimeout || 90000; this.poll = opt.poll || 1500; this.eve = null; this.ops = new Map(); this.locks = new Map(); this.cache = new Map(); this.startLock = Promise.resolve(); }
+  constructor(db, box, opt = {}) { this.db = db; this.box = box; this.startTimeout = opt.startTimeout || 90000; this.poll = opt.poll || 1500; this.statusPatience = opt.statusPatience; this.eve = null; this.ops = new Map(); this.locks = new Map(); this.cache = new Map(); this.startLock = Promise.resolve(); }
 
   /* ---- connection ---- */
   settings() { return { ...DEFAULTS, ...this.db.setting('eve', {}) }; }
@@ -34,7 +34,7 @@ export class Runtime {
   build(o) {
     if (!o.baseUrl || !o.username || !o.password) throw new AppError('EVE_NOT_CONFIGURED', 409);
     let password; try { password = this.box.open(o.password); } catch { throw new AppError('EVE_KEY_CHANGED', 500); }
-    return new EveAdapter({ baseUrl: o.baseUrl, username: o.username, password, tlsMode: o.tlsMode, ca: o.ca || null, edition: o.edition, consoleHost: o.consoleHost || null, timeout: o.timeout * 1000 });
+    return new EveAdapter({ baseUrl: o.baseUrl, username: o.username, password, tlsMode: o.tlsMode, ca: o.ca || null, edition: o.edition, consoleHost: o.consoleHost || null, timeout: o.timeout * 1000, statusPatience: this.statusPatience });
   }
   adapter() { return this.eve ||= this.build(this.settings()); }
   async test(p) { const eve = this.build(this.mergeSettings(p)); try { await eve.client.login(); return { ...(await eve.health()), templates: (await eve.templates()).length }; } finally { eve.destroy(); } }

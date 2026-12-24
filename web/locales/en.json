@@ -237,6 +237,7 @@
  "console.reconnecting": "Connection interrupted. Reconnecting…",
  "console.closed": "The console is closed.",
  "console.again": "Reconnect",
+ "health.noLoad": "EVE-NG has not reported its load yet. Labs and consoles work without it.",
  "img.text": "Device types and images as your EVE-NG server reports them. This app never supplies vendor images.",
  "img.loading": "Asking EVE-NG for its device types. This can take a moment.",
  "img.verified": "Verified: it started",

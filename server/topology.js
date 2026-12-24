@@ -37,7 +37,7 @@ export function clean(t) {
 /** Interface ids EVE-NG will create, or null when only EVE-NG can say (Dynamips modules). */
 export function ports(node, kind) {
   if (node.type === 'dynamips') return null;
-  const out = [], eth = node.ethernet ?? (node.type === 'iol' ? 1 : 4);
+  const out = [], eth = node.type === 'vpcs' ? 1 : node.ethernet ?? (node.type === 'iol' ? 1 : 4);
   if (node.type === 'iol') { const from = kind === 'serial' ? eth : 0, to = kind === 'serial' ? eth + (node.serial || 0) : eth; for (let g = from; g < to; g++) for (let p = 0; p < 4; p++) out.push(g + p * 16); return out; }
   if (kind === 'serial') return out;
   for (let i = 0; i < eth; i++) out.push(i); return out;
