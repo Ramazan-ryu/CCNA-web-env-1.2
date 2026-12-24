@@ -1,0 +1,39 @@
+/**
+ * Stands in for the server on the GitHub Pages copy. It only stores drawings, in this browser.
+ * It never pretends to run a device: every EVE-NG call answers STATIC_ONLY.
+ */
+import { uid } from './dom.js';
+const KEY = 'ccna-labs'; let mem = null;
+const load = () => { if (!mem) { try { mem = JSON.parse(localStorage.getItem(KEY)) || []; } catch { mem = []; } } return mem; };
+const store = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch { /* private mode: kept until the page closes */ } };
+const fail = code => ({ error: { code, params: {}, detail: null } }), copy = o => JSON.parse(JSON.stringify(o));
+const empty = () => ({ nodes: [], nets: [], links: [], labels: [] });
+const NAME = /^[\p{L}\p{N} ._()-]{1,80}$/u, list = v => Array.isArray(v) ? v : [];
+
+/** Imported files are untrusted: keep known fields only and refuse links that lead nowhere. */
+export function tidy(t) {
+  if (!t || !Array.isArray(t.nodes) || !Array.isArray(t.links) || t.nodes.length > 500 || t.links.length > 3000) return null;
+  const s = (v, n) => v === null || v === undefined ? null : String(v).slice(0, n), num = v => Number.isFinite(Number(v)) ? Math.round(Number(v)) : 0, ok = v => /^[\w-]{1,40}$/.test(String(v)), roles = ['router', 'switch', 'firewall', 'server', 'pc'];
+  const o = { nodes: t.nodes.map(n => ({ id: String(n.id), name: s(n.name, 40) || 'Node', role: roles.includes(n.role) ? n.role : 'router', x: num(n.x), y: num(n.y), template: s(n.template, 80), type: s(n.type, 20), image: s(n.image, 200), ethernet: n.ethernet === null || n.ethernet === undefined ? 4 : Math.min(128, Math.max(0, num(n.ethernet))), serial: n.serial ? Math.min(16, num(n.serial)) : null, ram: n.ram ? num(n.ram) : null, cpu: n.cpu ? num(n.cpu) : null, config: s(n.config, 200000) })),
+    nets: list(t.nets).map(n => ({ id: String(n.id), name: s(n.name, 40) || 'Net', type: s(n.type, 40) || 'bridge', x: num(n.x), y: num(n.y) })), labels: list(t.labels).map(l => ({ id: String(l.id), text: s(l.text, 300) || '', x: num(l.x), y: num(l.y) })) };
+  const nodes = new Set(o.nodes.map(n => n.id)), nets = new Set(o.nets.map(n => n.id)), end = e => e && e.net !== undefined ? (nets.has(String(e.net)) ? { net: String(e.net) } : null) : e && nodes.has(String(e.node)) ? { node: String(e.node), port: Math.max(0, num(e.port)) } : null;
+  o.links = t.links.map(l => ({ id: String(l.id), kind: l.kind === 'serial' ? 'serial' : 'ethernet', a: end(l.a), b: end(l.b) })); const all = [...o.nodes, ...o.nets, ...o.labels, ...o.links];
+  return all.every(x => ok(x.id)) && new Set(all.map(x => x.id)).size === all.length && o.links.every(l => l.a && l.b) ? o : null;
+}
+const add = (name, description, topology) => { const n = String(name || '').trim(), t = tidy(topology || empty()); if (!NAME.test(n)) return fail('LAB_NAME_INVALID'); if (!t) return fail('TOPOLOGY_INVALID'); const l = { id: uid(), name: n, description: String(description || '').slice(0, 2000), topology: t, rev: 1, updated: Date.now() }; load().unshift(l); store(); return { id: l.id }; };
+
+export async function handle(method, path, body = {}) {
+  const [, a, id, act] = path.split('?')[0].split('/'), key = `${method} ${a}`, lab = id && load().find(l => l.id === id);
+  if (key === 'GET me') return { setup: false, user: { id: 'local', username: 'local', role: 'user' } };
+  if (key === 'GET starters') return (await fetch('starters/index.json')).json();
+  if (a !== 'labs') return fail('STATIC_ONLY');
+  if (!id) return method === 'GET' ? copy(load()).sort((x, y) => y.updated - x.updated).map(l => ({ id: l.id, name: l.name, description: l.description, owner: 'local', updated: l.updated, level: 'owner', deployed: false, running: 0, nodes: l.topology.nodes, links: l.topology.links.filter(k => k.a.node && k.b.node).map(k => [k.a.node, k.b.node]) })) : add(body.name, body.description, body.topology);
+  if (id === 'import') { let j; try { j = JSON.parse(body.text); } catch { return fail('IMPORT_INVALID'); } const r = add(String(j.name || 'Lab').replace(/[^\p{L}\p{N} ._()-]/gu, ' ').trim().slice(0, 80) || 'Lab', j.description, j.topology); return r.error ? r : { ...r, lost: [] }; }
+  if (!lab) return fail('LAB_NOT_FOUND');
+  if (act === 'duplicate') return add(lab.name.slice(0, 70) + ' (2)', lab.description, lab.topology);
+  if (act) return fail('STATIC_ONLY');
+  if (method === 'GET') return { ...copy(lab), level: 'owner', owner: 'local', eve: null };
+  if (method === 'DELETE') { mem = load().filter(l => l !== lab); store(); return { ok: true }; }
+  if (body.rev !== lab.rev) return fail('LAB_CONFLICT'); const t = tidy(body.topology); if (!t) return fail('TOPOLOGY_INVALID'); if (!NAME.test(body.name)) return fail('LAB_NAME_INVALID');
+  Object.assign(lab, { name: body.name, description: String(body.description || ''), topology: t, rev: lab.rev + 1, updated: Date.now() }); store(); return { rev: lab.rev };
+}
