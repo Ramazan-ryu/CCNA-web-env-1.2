@@ -1,0 +1,1 @@
+(() => { let t = null, c = null; try { t = localStorage.getItem('theme'); c = localStorage.getItem('hue'); } catch { /* private mode */ } const d = document.documentElement.dataset; d.theme = t === 'dark' || t === 'light' ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; if (c && /^[a-z-]{3,12}$/.test(c)) d.hue = c; })();
