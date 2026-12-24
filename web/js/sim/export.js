@@ -12,7 +12,7 @@ function usual(T) {
 }
 /** Other programs know routers, switches and computers. Access points and IP phones become bridges, so everything stays connected. */
 function plain(T) {
-  const like = { laptop: 'pc', phone: 'pc', iot: 'pc', wlc: 'server' }, flat = new Set(T.nodes.filter(n => ['ap', 'ipphone'].includes(n.role)).map(n => n.id)), nets = [...T.nets, ...T.nodes.filter(n => flat.has(n.id)).map(n => ({ id: n.id, name: n.name, type: 'bridge', x: n.x, y: n.y }))];
+  const like = { laptop: 'pc', phone: 'pc', iot: 'pc', wlc: 'server', printer: 'pc' }, flat = new Set(T.nodes.filter(n => ['ap', 'ipphone'].includes(n.role)).map(n => n.id)), nets = [...T.nets, ...T.nodes.filter(n => flat.has(n.id)).map(n => ({ id: n.id, name: n.name, type: 'bridge', x: n.x, y: n.y }))];
   const nodes = T.nodes.filter(n => !flat.has(n.id)).map(n => ({ ...n, role: like[n.role] || n.role, ...(PCS(n.role) ? { ethernet: simPorts(n, T.links).length } : like[n.role] ? { ethernet: 1 } : {}) })), by = new Map(nodes.map(n => [n.id, n])), own = n => !['iol', 'dynamips'].includes(n.type);
   const links = [...T.links.filter(l => l.kind !== 'console').map(l => ({ ...l, a: { ...l.a }, b: { ...l.b } })), ...airLinks(T).map(([n, a], i) => ({ id: 'air' + i, kind: 'ethernet', a: { node: n, port: 0 }, b: { net: a } }))]; for (const l of links) for (const k of ['a', 'b']) if (flat.has(l[k].node)) l[k] = { net: l[k].node };
   /* a serial cable between plain routers becomes an Ethernet cable on a free port */

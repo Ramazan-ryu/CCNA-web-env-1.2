@@ -1,6 +1,7 @@
 import { h, s, api, btn, icon, iconOf, fill, field, select, toast, oops, run, dialog, confirmBox, menu, signedOut, STATIC } from './dom.js';
 import { t, setLang, firstLang, LANGS, lang, when, errText } from './i18n.js';
 import { openEditor, share, ROLES } from './editor.js';
+import { themeButton } from './palette.js';
 import { ACCEPT, importFile, exportLab } from './files.js';
 
 const app = document.getElementById('app'); let me = null, setup = false, close = null, health = null, ht = null, seq = 0;
@@ -9,7 +10,7 @@ signedOut(() => { if (me) { me = null; route(); } });
 
 /* ---------- frame ---------- */
 const langSel = () => select(Object.entries(LANGS), lang, { class: 'lang', 'aria-label': t('language'), onchange: async e => { await setLang(e.target.value); route(); } });
-const themeBtn = () => { const dark = document.documentElement.dataset.theme === 'dark'; return btn(t(dark ? 'theme.light' : 'theme.dark'), e => { const v = dark ? 'light' : 'dark'; document.documentElement.dataset.theme = v; try { localStorage.setItem('theme', v); } catch { /* private mode */ } e.currentTarget.replaceWith(themeBtn()); }, { ic: dark ? 'sun' : 'moon', only: true, kind: 'ghost' }); };
+const themeBtn = themeButton;
 const pill = h('button', { type: 'button', class: 'health' });
 function drawHealth() { const x = health ? health.state : 'wait'; fill(pill, h('i', { class: 'dot ' + ({ ok: 'running', error: 'error', wait: 'starting' }[x] || 'stopped') }), h('span', {}, t('health.' + x))); pill.onclick = () => healthBox(); }
 async function pollHealth() { clearTimeout(ht); if (!me) return; try { health = await api('GET', '/eve/health'); } catch (e) { health = { state: 'error', error: e }; } drawHealth(); ht = setTimeout(pollHealth, 20000); }
@@ -46,8 +47,8 @@ async function labs(root) {
 function del(l) { const keep = h('input', { type: 'checkbox' }); dialog(t('labs.delete'), h('div', {}, h('p', {}, t(l.deployed ? 'labs.deleteBoth' : 'labs.deleteText', { name: l.name })), l.deployed && h('label', { class: 'check' }, keep, t('labs.keepEve'))), [{ label: t('cancel') }, { label: t('delete'), main: true, kind: 'danger', run: async () => { await api('DELETE', `/labs/${l.id}${keep.checked ? '?keep=1' : ''}`); route(); } }]); }
 const create = run(async () => {
   const st = await api('GET', '/starters'), name = h('input', { required: true, maxlength: 80, value: t('labs.untitled') }); let pick = '';
-  const opt = (k, title, text, top) => h('label', { class: 'starter' }, h('input', { type: 'radio', name: 'starter', value: k, checked: k === pick, onchange: () => { pick = k; if (!name.dataset.own) name.value = k ? title : t('labs.untitled'); } }), top ? thumb(top.nodes, top.links.filter(l => l.a.node && l.b.node).map(l => [l.a.node, l.b.node])) : thumb([], []), h('b', {}, title), h('small', {}, text));
-  name.addEventListener('input', () => { name.dataset.own = '1'; }); dialog(t('labs.new'), h('div', {}, field(t('name'), name), h('fieldset', { class: 'starters' }, h('legend', {}, t('labs.from')), opt('', t('labs.blank'), t('labs.blankText')), st.map(x => opt(x.key, t(`starter.${x.key}`), t(`starter.${x.key}.text`), x.topology)))), [{ label: t('cancel') }, { label: t('labs.create'), main: true, run: async () => { const x = st.find(x => x.key === pick), r = await api('POST', '/labs', { name: name.value, description: x ? t(`starter.${pick}.text`) : '', topology: x ? x.topology : undefined }); go('lab/' + r.id); } }], 'wide'); name.select();
+  const opt = (k, title, text, top) => h('label', { class: 'starter' }, h('input', { type: 'radio', name: 'starter', value: k, checked: k === pick, onchange: () => { pick = k; if (!name.dataset.own) name.value = k ? title.replace(/\s*:\s*/g, ' - ').replace(/[^\p{L}\p{N} ._()-]+/gu, ' ') : t('labs.untitled'); } }), top ? thumb(top.nodes, top.links.filter(l => l.a.node && l.b.node).map(l => [l.a.node, l.b.node])) : thumb([], []), h('b', {}, title), h('small', {}, text));
+  name.addEventListener('input', () => { name.dataset.own = '1'; }); dialog(t('labs.new'), h('div', {}, field(t('name'), name), h('fieldset', { class: 'starters' }, h('legend', {}, t('labs.from')), opt('', t('labs.blank'), t('labs.blankText')), st.map(x => opt(x.key, t(`starter.${x.key}`), t(`starter.${x.key}.text`), x.topology)))), [{ label: t('cancel') }, { label: t('labs.create'), main: true, run: async () => { const x = st.find(x => x.key === pick), r = await api('POST', '/labs', { name: name.value, description: x ? t(`starter.${pick}.text`) : '', topology: x ? { ...x.topology, zones: (x.topology.zones || []).map(z => ({ ...z, text: t('starter.zone.' + z.text) })) } : undefined }); go('lab/' + r.id); } }], 'wide'); name.select();
 });
 
 /* ---------- images ---------- */

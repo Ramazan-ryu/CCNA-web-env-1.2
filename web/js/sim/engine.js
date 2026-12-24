@@ -60,11 +60,12 @@ const KINDS = {
   server:   { label: 'Server', prefix: 'Server', ports: [['FastEthernet0', 'eth']] },
   phone:    { label: 'Smartphone', prefix: 'Phone', ports: [['FastEthernet0', 'eth']] },
   iot:      { label: 'IoT device', prefix: 'Thing', ports: [['FastEthernet0', 'eth']] },
+  printer:  { label: 'Printer', prefix: 'PRN', ports: [['FastEthernet0', 'eth']] },
   wlc:      { label: 'Wi-Fi controller', prefix: 'WLC', ports: [['FastEthernet0', 'eth']] },
   ipphone:  { label: 'IP phone', prefix: 'IPPhone', ports: [['FastEthernet0', 'eth'], ['PC', 'eth']] },
   hub:      { label: 'Hub', prefix: 'Hub', ports: range(8, i => ['Port' + i, 'eth']) },
 };
-const HOSTS = ['wlc', 'pc', 'laptop', 'server', 'phone', 'iot', 'ipphone'], isHost = d => HOSTS.includes(d.kind);
+const HOSTS = ['wlc', 'printer', 'pc', 'laptop', 'server', 'phone', 'iot', 'ipphone'], isHost = d => HOSTS.includes(d.kind);
 const SERVE = { 53: 1, 67: 0, 69: 1, 514: 1, 1812: 1, 5246: 1 }; // UDP services a computer can offer
 const isSwitch = d => d.kind === 'switch' || d.kind === 'l3switch';
 const isIos = d => d.kind === 'router' || isSwitch(d);
@@ -85,7 +86,7 @@ const newRt = () => ({ mac: new Map(), arp: new Map(), nat: [], bind: new Map(),
 class Net {
   constructor() {
     this.devs = new Map(); this.links = []; this.notes = []; this.log = []; this.queue = [];
-    this.now = 0; this.seq = 0; this.ids = 0; this.macs = 0; this.waiters = []; this.maxLog = 1500; this.storm = false;
+    this.now = 0; this.seq = 0; this.ids = 0; this.macs = 0; this.waiters = []; this.maxLog = 3000; this.caps = new Map(); this.rand = Math.random; this.lag = 0; this.lossy = false; this.storm = false;
     this.outbox = []; this.onSyslog = null; this.onChange = null; this.sig = ''; this.batch = 0; this.flow = 0;
   }
   /* ---------- topology ---------- */
@@ -106,7 +107,7 @@ class Net {
     const d = { id: 'd' + (++this.ids), seed, kind, name: name || this.freeName(kind), x, y, on, ifs: {}, c: newConf(kind), rt: newRt(), startup: null, tz: null };
     this.initIfs(d);
     if (isHost(d)) d.host = { gw: null, dns: null, mode: 'static', gw6: null,
-      svc: { http: kind === 'server', dns: false, dhcp: false, iot: false }, files: {}, logs: [], fw: { on: false, ping: true, ports: [] }, aaa: { key: '', users: [] }, mailsrv: { domain: '', users: [], box: [] }, wlc: kind === 'wlc' ? { wlans: [], radius: { ip: '', key: '' } } : null, page: '<h1>' + d.name + '</h1>\n<p>It works. This page came over the simulated network.</p>', records: [], pools: [] };
+      svc: { http: kind === 'server', dns: false, dhcp: false, iot: false }, files: {}, logs: [], jobs: [], texts: [], voip: { on: false, srv: '' }, phone: { dnd: false, fwd: '' }, fw: { on: false, ping: true, ports: [] }, aaa: { key: '', users: [] }, mailsrv: { domain: '', users: [], box: [] }, wlc: kind === 'wlc' ? { wlans: [], radius: { ip: '', key: '' } } : null, page: '<h1>' + d.name + '</h1>\n<p>It works. This page came over the simulated network.</p>', records: [], pools: [] };
     this.devs.set(d.id, d); this.changed(); return d;
   }
   initIfs(d) {
@@ -181,7 +182,7 @@ class Net {
   physUp(d, i) {
     if (i.kind !== 'eth' && i.kind !== 'serial') return false;
     if (!d.on || i.shutdown || i.err) return false;
-    const p = this.peer(i); if (!p || !p.d.on || p.i.shutdown || p.i.err) return false;
+    const p = this.peer(i); if (!p || !p.d.on || p.i.shutdown || p.i.err || (i.link.q && i.link.q.off)) return false;
     return i.kind !== 'serial' || i.serialEncap === p.i.serialEncap;
   }
   /* physical far ends reachable from a port, looking through hubs */
@@ -438,14 +439,15 @@ class Net {
   at(dt, fn) { const e = { t: this.now + dt, n: ++this.seq, fn }; let i = this.queue.length; while (i && (this.queue[i - 1].t > e.t)) i--; this.queue.splice(i, 0, e); }
   run(until = Infinity) { let n = 0; while (this.queue.length && this.queue[0].t <= until) { const e = this.queue.shift(); this.now = Math.max(this.now, e.t); e.fn(); if (++n > 4000) { this.queue = []; this.storm = true; this.note(null, 'storm', 'Broadcast storm: frames are looping without end. Check for a switching loop.'); break; } } }
   note(d, kind, info, pkt) { this.push({ kind, dev: d ? d.id : null, info, pkt }); }
-  push(e) { e.n = ++this.seq; e.t = this.now; e.flow = this.flow; this.log.push(e); if (this.log.length > this.maxLog) this.log.splice(0, this.log.length - this.maxLog); }
+  push(e) { if (this.mute) return; e.n = ++this.seq; e.t = this.now; e.flow = this.flow; const c = e.link && this.caps.size && this.caps.get(e.link); if (c && c.length < 5000) c.push(e); this.log.push(e); if (this.log.length > this.maxLog) this.log.splice(0, this.log.length - this.maxLog); }
   drop(d, why, pkt) { this.note(d, 'drop', why, pkt); }
 
   /* ---------- layer 1/2 ---------- */
   tx(d, i, f) {
     if (!i || !i.up || !d.on) return; const p = this.peer(i); if (!p) return; i.tx++;
     this.push({ kind: 'hop', from: d.id, fi: i.name, to: p.d.id, ti: p.i.name, link: i.link.id, frame: f });
-    this.at(1, () => this.rx(p.d, p.i, f));
+    const q = i.link.q; if (q && q.loss && this.rand() * 100 < q.loss) return this.at(1, () => this.push({ kind: 'drop', dev: p.d.id, link: i.link.id, lost: true, info: `Lost on the cable from ${d.name} to ${p.d.name} (${q.loss}% loss)`, pkt: f }));
+    this.at(1 + (q ? Math.max(0, (q.delay || 0) + (q.jitter ? (this.rand() * 2 - 1) * q.jitter : 0)) * 4 : 0), () => this.rx(p.d, p.i, f));
   }
   rx(d, i, f) {
     if (!d.on || !i.up) return; i.rx++;
@@ -552,7 +554,7 @@ class Net {
     d.rt.pend.set(nh, [send]);
     const sip = f === 4 ? l.ip : (l.v6.find(a => inNet(nh, a.ip, a.len)) || {}).ip || this.ll(l);
     this.l3Tx(d, l, f === 4 ? BCAST : '3333.ff' + big(nh).toString(16).slice(-6).padStart(6, '0').replace(/^(..)(....)$/, '$1.$2'), f === 4 ? 'arp' : 'nd', { op: 'request', sip, smac: l.mac, tip: nh, tmac: null });
-    this.at(60, () => { if (d.rt.pend.has(nh) && d.rt.pend.get(nh)[0] === send) { d.rt.pend.delete(nh); this.drop(d, `No ${f === 4 ? 'ARP' : 'neighbor'} reply for ${nh} on ${short(l.name)}`, pkt); if (fail) fail(); } });
+    this.at(60 + this.lag, () => { if (d.rt.pend.has(nh) && d.rt.pend.get(nh)[0] === send) { d.rt.pend.delete(nh); this.drop(d, `No ${f === 4 ? 'ARP' : 'neighbor'} reply for ${nh} on ${short(l.name)}`, pkt); if (fail) fail(); } });
   }
   sendIp(d, pkt) {
     pkt.ttl = pkt.ttl || (isIos(d) ? 255 : 128);
@@ -703,14 +705,15 @@ class Net {
     m.box.push({ box: u.name, from: q.mail.from, to: q.mail.to, subj: q.mail.subj, text: q.mail.text, t: Date.now() }); if (m.box.length > 100) m.box.shift(); return { ok: true };
   }
   /** Sends one UDP message and waits for the answer */
-  udp(d, dst, port, data) {
+  udp(d, dst, port, data) { return this.again(() => this.udpOnce(d, dst, port, data), r => r.state === 'timeout'); }
+  udpOnce(d, dst, port, data) {
     this.flow++; const sport = 49152 + (++this.seq % 16000); let state = 'timeout', got = null; const w = { d, match: p => (p.proto === 'udp' && p.l4.dport === sport) || (p.proto === 'icmp' && p.icmp.orig && p.icmp.orig.id === sport), fn: p => { if (p.proto === 'icmp') state = p.icmp.type === 'port-unreachable' ? 'refused' : 'unreachable'; else { state = 'open'; got = p.l4.data; } } };
     this.waiters.push(w); if (!this.sendIp(d, { src: null, dst, proto: 'udp', l4: { sport, dport: port, data } })) state = 'unreachable'; this.run(); this.waiters.splice(this.waiters.indexOf(w), 1); return { state, data: got };
   }
   wake(d, l, p) { const w = this.waiters.find(w => w.d === d && w.match(p)); if (w) w.fn(p, l); return !!w; }
   listens(d, p) {
     const port = p.l4.dport;
-    if (d.host) return (d.host.svc.http && (port === 80 || port === 443)) || (d.host.svc.iot && port === 1883) || (d.host.svc.mail && (port === 25 || port === 110)) || (d.host.svc.aaa && port === 49);
+    if (d.host) return (d.host.svc.http && (port === 80 || port === 443)) || (d.host.svc.iot && port === 1883) || (d.host.svc.mail && (port === 25 || port === 110)) || (d.host.svc.aaa && port === 49) || (d.kind === 'printer' && port === 9100);
     if (port === 2000) return d.c.cme.on && d.c.cme.src === p.dst;
     const v = d.c.lines.vty; if (port !== 22 && port !== 23) return false;
     if (v.accessClass && !this.acl(d, v.accessClass, p, true)) return false;
@@ -719,11 +722,11 @@ class Net {
   }
   /* call control: a phone registers by its MAC address and gets its number, then asks for other numbers */
   callManager(d, p, q) {
-    const c = d.c.cme, reg = d.rt.reg; if (q.dial) { const r = reg.get(q.dial); return { to: r && this.get(r.dev) ? r.dev : null }; }
+    const c = d.c.cme, reg = d.rt.reg; if (q.book) return { book: [...reg].map(([n, r]) => ({ n, name: (this.get(r.dev) || { name: '?' }).name })) }; if (q.dial) { const r = reg.get(q.dial); return { to: r && this.get(r.dev) ? r.dev : null }; }
     let e = Object.values(c.phones).find(e => e.mac === q.mac); if (!e) { const n = Array.from({ length: c.maxE }, (_, i) => i + 1).find(i => !c.phones[i]), taken = Object.values(c.phones).map(e => e.dn), dn = c.auto.flatMap(([a, b]) => range(b - a + 1, i => a + i)).find(i => c.dns[i] && !taken.includes(i)); if (!n || !dn) return { number: null }; e = c.phones[n] = { mac: q.mac, dn, type: '7960' }; }
     const number = e.dn && c.dns[e.dn] || null; for (const [k, r] of reg) if (r.dev === q.dev && k !== number) reg.delete(k); if (number) { if (!reg.has(number)) this.syslog(d, `%IPPHONE-6-REGISTER: ephone IP:${p.src} Socket:1 DeviceType:Phone has registered.`); reg.set(number, { dev: q.dev, ip: p.src, mac: q.mac }); } return { number };
   }
-  serve(d, p) { const q = p.l4.data.req; if (p.l4.dport === 2000) return this.callManager(d, p, q); if (p.l4.dport === 1883) return { ok: true }; if (d.host && [25, 110].includes(p.l4.dport)) return this.mail(d, q); if (d.host && p.l4.dport === 49) return this.account(d, q) || { err: 'key' }; return d.host ? { status: 200, body: d.host.page } : { ok: true }; }
+  serve(d, p) { const q = p.l4.data.req; if (p.l4.dport === 2000) return this.callManager(d, p, q); if (p.l4.dport === 1883) return { ok: true }; if (d.kind === 'printer') { if (q.print) { d.host.jobs.push({ ...q.print, t: Date.now() }); if (d.host.jobs.length > 30) d.host.jobs.shift(); } return { ok: true }; } if (d.host && [25, 110].includes(p.l4.dport)) return this.mail(d, q); if (d.host && p.l4.dport === 49) return this.account(d, q) || { err: 'key' }; return d.host ? { status: 200, body: d.host.page } : { ok: true }; }
 
   /* ---------- DHCP ---------- */
   dhcpServer(d, l, p) {
@@ -744,7 +747,8 @@ class Net {
     if (m.giaddr) this.sendIp(d, { src: l.ip, dst: m.giaddr, proto: 'udp', l4: { sport: 67, dport: 67, data: r } });
     else this.l3Tx(d, l, BCAST, 'ipv4', { src: l.ip, dst: '255.255.255.255', ttl: 255, proto: 'udp', l4: { sport: 67, dport: 68, data: r } });
   }
-  dhcp(d, i) {
+  dhcp(d, i) { return this.again(() => this.dhcpOnce(d, i), r => !r && i.up); }
+  dhcpOnce(d, i) {
     this.flow++; const xid = ++this.seq; let got = null, ack = null;
     i.ip = null; i.len = 0; i.dhcpGw = null; const main = !d.host || i.name === 'FastEthernet0' || !d.host.gw; if (d.host && main) { d.host.gw = null; d.host.dns = null; d.host.tftp = null; } this.changed();
     const send = (type, x) => this.l3Tx(d, i, BCAST, 'ipv4', { src: '0.0.0.0', dst: '255.255.255.255', ttl: 255, proto: 'udp', l4: { sport: 68, dport: 67, data: { op: 'request', type, mac: i.mac, xid, ...x } } });
@@ -772,7 +776,12 @@ class Net {
     for (let ttl = 1; ttl <= 30; ttl++) { const r = this.ping(d, dst, { count: 1, ttl })[0]; hops.push(r); if (r.ok || (r.type !== 'ttl-exceeded' && r.type !== 'timeout') || (r.type === 'timeout' && hops.length > 3 && hops.slice(-3).every(h => h.type === 'timeout'))) break; }
     return hops;
   }
-  tcp(d, dst, port, req) {
+  /** Quality of a cable: delay and jitter in milliseconds, loss in percent, off = unplugged for now */
+  quality(id, q) { const l = this.links.find(l => l.id === id); if (!l) return; const was = !!(l.q && l.q.off); l.q = q && (q.delay || q.jitter || q.loss || q.off) ? q : null; const all = this.links.filter(l => l.q); this.lag = all.reduce((n, l) => n + ((l.q.delay || 0) + (l.q.jitter || 0)) * 8, 0); this.lossy = all.some(l => l.q.loss); if (was !== !!(l.q && l.q.off)) this.changed(); }
+  /* real programs send again when nothing comes back */
+  again(fn, silent) { let r = fn(); for (let k = 0; this.lossy && k < 4 && silent(r); k++) r = fn(); return r; }
+  tcp(d, dst, port, req) { return this.again(() => this.tcpOnce(d, dst, port, req), r => r.state === 'timeout' || (req && r.state === 'open' && !r.res)); }
+  tcpOnce(d, dst, port, req) {
     this.flow++; const sport = 49152 + (++this.seq % 16000); let state = 'timeout', dev = null, res = null;
     const send = (flags, data) => this.sendIp(d, { src: null, dst, proto: 'tcp', l4: { sport, dport: port, flags, data } });
     const w = { d, match: p => (p.proto === 'tcp' && p.l4.dport === sport) || (p.proto === 'icmp' && p.icmp.orig && p.icmp.orig.id === sport), fn: p => {
@@ -783,9 +792,10 @@ class Net {
     this.waiters.push(w); if (!send('SYN')) state = 'unreachable'; this.run(); this.waiters.splice(this.waiters.indexOf(w), 1);
     return { state, dev: dev && this.get(dev), res };
   }
-  dns(d, name) {
+  dns(d, name) { return this.again(() => this.dnsOnce(d, name), r => r === undefined) || null; }
+  dnsOnce(d, name) {
     const srv = d.host ? d.host.dns : d.c.nameServers[0]; if (!srv) return null; this.flow++;
-    const sport = 49152 + (++this.seq % 16000); let a = null;
+    const sport = 49152 + (++this.seq % 16000); let a;
     const w = { d, match: p => p.proto === 'udp' && p.l4.dport === sport, fn: p => { a = p.l4.data.a; } };
     this.waiters.push(w); this.sendIp(d, { src: null, dst: srv, proto: 'udp', l4: { sport, dport: 53, data: { dns: 'query', q: name } } }); this.run(); this.waiters.splice(this.waiters.indexOf(w), 1);
     return a;
@@ -803,7 +813,7 @@ function describe(f) {
     if (x.op) { proto = 'DHCP'; info = x.type[0] + x.type.slice(1).toLowerCase() + (x.ip ? ` ${x.ip}` : '') + (x.giaddr ? ` via relay ${x.giaddr}` : ''); }
     else if (x.tftp || x.syslog || x.radius || x.capwap) { proto = x.tftp ? 'TFTP' : x.syslog ? 'SYSLOG' : x.radius ? 'RADIUS' : 'CAPWAP'; info = x.tftp ? `${x.tftp} ${x.name || ''}` : x.syslog || x.radius || x.capwap; }
     else if (x.dns) { proto = 'DNS'; info = x.dns === 'query' ? `Query A ${x.q}` : `Response ${x.q} is ${x.a || 'not found'}`; }
-    else { if (x.req || x.res) proto = { 80: 'HTTP', 443: 'HTTPS', 22: 'SSH', 23: 'Telnet', 2000: 'SCCP', 1883: 'IoT', 25: 'SMTP', 110: 'POP3', 49: 'TACACS+' }[x.req ? l.dport : l.sport] || proto; info = `${l.sport} > ${l.dport} [${l.flags || ''}]` + (typeof x.req === 'string' ? ' ' + x.req : x.res && x.res.status ? ' 200 OK' : ''); }
+    else { if (x.req || x.res) proto = { 80: 'HTTP', 443: 'HTTPS', 22: 'SSH', 23: 'Telnet', 2000: 'SCCP', 1883: 'IoT', 25: 'SMTP', 110: 'POP3', 49: 'TACACS+', 9100: 'PRINT' }[x.req ? l.dport : l.sport] || proto; info = `${l.sport} > ${l.dport} [${l.flags || ''}]` + (typeof x.req === 'string' ? ' ' + x.req : x.res && x.res.status ? ' 200 OK' : ''); }
   }
   return { proto, src: p.src, dst: p.dst, info };
 }

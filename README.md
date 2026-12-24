@@ -32,12 +32,19 @@ To build your own, add devices from the left, connect them with **Cable**, then 
 - **Wi-Fi controller (WLC):** give it an address, add networks, then set **Managed by** on each access point. A network can be open, use one password, or check users by RADIUS, and can have its own VLAN. The access point puts clients straight into that VLAN, so its switch port must be a trunk.
 - **Wi-Fi:** add an access point, then choose its network on a laptop, smartphone or IoT device. The circle shows the range. A device outside it loses the connection.
 - **IP phones:** the router needs DHCP with `option 150` and `telephony-service`; the phone's panel shows the commands. A PC can be connected behind the phone, with a voice VLAN on the switch.
-- **IoT:** turn on the IoT service on a server, enter its address on each device, then open **My devices** on a computer or smartphone. **Automation** there makes rules such as "motion turns on the lamp".
+- **IoT:** turn on the IoT service on a server, enter its address on each device, then open **My devices** on a computer or smartphone. **Automation** there makes rules such as "motion turns on the lamp". There are 32 kinds, from lamps to flood sensors.
+- **Surroundings:** set temperature, light, smoke, wind and the time of day. Sensors read them, and heaters, windows and sprinklers change them. Try the **Smart home** starter.
+- **Simulation:** press **Simulation**, choose two devices and **Send**. The packet travels along the cables, one step at a time, and each step shows its layers.
+- **Selecting:** drag over an empty place to select several devices. The bar that appears aligns, spaces, colours, copies, groups into a zone or deletes them. Hold Space or use the hand to move the view. Ctrl+A, C, V, D and G work too.
+- **Colours:** 16 for devices, cables, notes and zones, 8 of them neon. The drop at the top right colours the whole site.
+- **Cables:** select one to add delay, jitter or loss, to unplug it for a while, or to record its traffic as a `.pcap` file for Wireshark.
+- **More > Exercise goals** checks what must work and shows a score. **More > Saved versions** keeps the last 10 states of a lab.
+- **Other devices:** printer, tablet, an Internet provider with its own web pages, and a phone and chat program on every computer.
 - **Calls:** phones ring. During a call, type a sentence and the browser reads it aloud, or hold the microphone button and hear your recording. Everything happens in your own browser, and nothing is sent anywhere.
 
-**Simulated:** VLANs, trunks, spanning tree, EtherChannel, port security, static routes, OSPF, HSRP, DHCP, NAT, access lists, SSH and Telnet between devices, IPv6 addresses and static routes, DNS and web servers, IP telephony with calls and sound, Wi-Fi with a password and range, a stateful firewall (`ip inspect`), and IoT devices with rules. **More > Packet list** shows where a packet was dropped and why.
+**Simulated:** VLANs, trunks, spanning tree, EtherChannel, port security, static routes, OSPF, HSRP, DHCP, NAT, access lists, SSH and Telnet between devices, IPv6 addresses and static routes, DNS and web servers, IP telephony with calls and sound, Wi-Fi with a password and range, a stateful firewall (`ip inspect`), IoT devices with rules and surroundings, cable quality, and printing. **More > Packet list** shows where a packet was dropped and why.
 
-**Not simulated:** EIGRP, BGP, OSPFv3, VPN, 802.1X on cable ports, MAC access lists, time ranges, the command line of a Wi-Fi controller, walls and radio interference, calls between two people on different computers, and anything on Linux or Windows other than network commands and the listed apps. On the command line a firewall works like a router, not like a Cisco ASA. The simulator is original code and contains no Cisco software.
+**Not simulated:** RIP, EIGRP, BGP, OSPFv3, VPN, QoS, NTP, SNMP, programmable boards, the physical view of rooms and racks, working together on one lab, 802.1X on cable ports, MAC access lists, time ranges, the command line of a Wi-Fi controller, walls and radio interference, calls between two people on different computers, and anything on Linux or Windows other than network commands and the listed apps. On the command line a firewall works like a router, not like a Cisco ASA. The simulator is original code and contains no Cisco software.
 
 ## Import and export
 
@@ -95,13 +102,15 @@ For other people to reach it, use HTTPS: see [deployment](docs/DEPLOYMENT.md).
 - One EVE-NG server. The adapter and the database already carry a server id for more.
 - Telnet consoles only. VNC and RDP nodes start normally, but the app says it cannot show their console.
 - EVE-NG Community runs one lab at a time through this app, because its console ports repeat between labs of one account.
-- For EVE-NG, GNS3 and CML, laptops, smartphones and IoT devices are exported as computers, access points and IP phones as bridges, a Wi-Fi controller as a server, added ports as ordinary ones, and serial cables between routers as Ethernet. A firewall is exported as a router. Its `ip inspect` protection does not work on CML IOL-XE images.
+- For EVE-NG, GNS3 and CML, laptops, smartphones, printers and IoT devices are exported as computers, access points and IP phones as bridges, a Wi-Fi controller as a server, added ports as ordinary ones, and serial cables between routers as Ethernet. A firewall is exported as a router. Its `ip inspect` protection does not work on CML IOL-XE images.
+- Colours, zones, goals, cable quality and surroundings are kept only in this app's own `.json`.
 - What an imported file holds but this app cannot show, such as pictures, is listed after the import.
 - GNS3 exports carry the drawing and PC addresses, but not router configurations, because their routers need an image first.
 - Developed against EVE-NG's documentation, the open-source UNetLab code and a test double. On a real **EVE-NG 6.2.0-4 Community** server (24 December 2026) the sign-in check, network types, device types and node list were read and match. **Creating labs, starting nodes and consoles have not been run there yet**: use the [acceptance list](docs/DEPLOYMENT.md#first-check-on-your-server).
 
 ## Documents
 
+- [Research: EVE-NG, GNS3 and Packet Tracer, and what this site took from them (in Russian)](docs/RESEARCH.md)
 - [Architecture, verified integration method, phased plan](docs/ARCHITECTURE.md)
 - [Where images may come from, and how to practise with real Cisco IOS](docs/IMAGES.md)
 - [Host requirements, ports, TLS, backup, first check](docs/DEPLOYMENT.md)

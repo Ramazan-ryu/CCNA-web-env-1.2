@@ -3,7 +3,8 @@
  * and a build kit for Cisco Packet Tracer. Runs unchanged in the browser and in Node.
  * A lab here is { name, description, topology: { nodes, nets, links, labels } }.
  * Every reader returns { name, description, topology, lost, renamed? }: "lost" names what the format holds but this app cannot show.
- */
+ */import { THING } from './sim/things.js';
+
 export class FormatError extends Error { constructor(code, detail = null) { super(code); this.code = code; this.detail = detail; } }
 const bad = d => { throw new FormatError('IMPORT_INVALID', d); };
 export const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, '0')).join('');
@@ -155,7 +156,7 @@ export function labToCml({ name, description, topology: t }) {
  * .pkt is an encrypted format that Cisco does not publish, so it is neither read nor written. Packet Tracer itself does that, see ptscript.js.
  * The kit is for people without the extension used there. It gives what a person needs to rebuild the lab there: models, ports, cables and one config file per device. */
 const PT = { router: ['2911', i => i < 3 ? `GigabitEthernet0/${i}` : null], switch: ['2960-24TT', i => i < 24 ? `FastEthernet0/${i + 1}` : i < 26 ? `GigabitEthernet0/${i - 23}` : null], firewall: ['ASA 5506-X', i => i < 8 ? `GigabitEthernet1/${i + 1}` : null], server: ['Server-PT', i => i ? null : 'FastEthernet0'], pc: ['PC-PT', i => i ? null : 'FastEthernet0'], laptop: ['Laptop-PT', i => i ? null : 'FastEthernet0'], phone: ['SMARTPHONE-PT', () => null], ipphone: ['7960', i => ['Switch', 'PC'][i]], ap: ['AccessPoint-PT', () => 'Port 0'], iot: ['IoT device', () => 'FastEthernet0'] };
-export const PT_THINGS = { lamp: 'Light', fan: 'Fan', door: 'Door', siren: 'Siren', motion: 'Motion Detector', temp: 'Temperature Monitor' };
+export const PT_THINGS = Object.fromEntries(Object.entries(THING).map(([k, v]) => [k, v.pt]));
 export function labToPacketTracer({ name, description, topology: t }) {
   const nodeOf = by(t.nodes), netOf = by(t.nets), end = (e, l) => { if (e.net !== undefined) { const o = netOf.get(e.net); return `${o.name} (${/^pnet/.test(o.type) ? 'Cloud-PT' : 'an extra 2960 switch'}, any free port)`; } const o = nodeOf.get(e.node), i = pos(o, e); if (l.kind === 'console') return `${o.name} ${['pc', 'laptop', 'server'].includes(o.role) ? 'RS 232' : 'Console'}`; if (l.kind === 'serial') return `${o.name} Serial0/${e.port >> 1}/${e.port & 1} (HWIC-2T module)`; return `${o.name} ${PT[o.role][1](i) || `port ${i + 1} (add a network module)`}`; };
   const ios = o => o.role === 'router' || o.role === 'switch' || o.role === 'firewall', w = Math.max(6, ...t.nodes.map(o => o.name.length)), cable = l => { const s = [l.a, l.b].map(e => e.net !== undefined ? 'switch' : nodeOf.get(e.node).role); if (l.kind === 'console') return 'Console'; if (l.cable === 'fiber') return 'Fiber'; const host = r => r !== 'switch' && r !== 'ap'; return l.kind === 'serial' ? 'Serial DCE' : host(s[0]) === host(s[1]) ? 'Copper cross-over' : 'Copper straight-through'; };
