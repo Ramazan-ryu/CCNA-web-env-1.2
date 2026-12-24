@@ -34,7 +34,9 @@ The browser never learns the EVE-NG address, account or console ports. (Administ
 | Adapter | `server/eve/adapter.js` | The only file that knows EVE-NG endpoints. A second backend implements the same methods |
 | HTTP client | `server/eve/client.js` | Login, timeouts, retries for reads only, TLS |
 | Sync | `server/eve/sync.js` | Topology to EVE-NG and back, one result per object |
-| Topology model | `server/topology.js` | Checks, `.unl` import and export |
+| Topology model | `server/topology.js` | Checks before anything is stored |
+| File formats | `web/js/formats.js` | EVE-NG, GNS3, CML, Packet Tracer kit. Shared by browser and server |
+| Simulator, website only | `web/js/sim/` | `engine.js` moves frames and packets, `ios.js` and `host.js` are the command lines, `sim.js` follows the drawing, `export.js` fits port names to the target program |
 | Console gateway | `server/consoles.js` | WebSocket to telnet, replay after a dropped connection |
 
 ## Verified integration method

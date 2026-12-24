@@ -121,7 +121,7 @@ export function createApp(conf) {
   api.get('/starters', (req, res) => res.json(readdirSync(join(ROOT, 'web/starters')).filter(f => f.endsWith('.json')).sort().map(f => ({ key: f.slice(0, -5), ...JSON.parse(readFileSync(join(ROOT, 'web/starters', f), 'utf8')) }))));
   api.use(() => fail('NOT_FOUND', 404));
 
-  for (const [p, d] of [['/vendor/xterm', 'node_modules/@xterm/xterm'], ['/vendor/fit', 'node_modules/@xterm/addon-fit']]) app.use(p, express.static(join(ROOT, d), { index: false, maxAge: '1d' }));
+  for (const [p, d] of [['/vendor/xterm', 'node_modules/@xterm/xterm'], ['/vendor/fit', 'node_modules/@xterm/addon-fit'], ['/vendor/yaml', 'node_modules/js-yaml']]) app.use(p, express.static(join(ROOT, d), { index: false, maxAge: '1d' }));
   app.use(express.static(join(ROOT, 'web'), { setHeaders: r => r.setHeader('Cache-Control', 'no-cache') }));
   app.use((e, req, res, next) => { // eslint-disable-line no-unused-vars
     if (res.headersSent) return res.destroy(); if (e instanceof AppError) return res.status(e.status).json({ error: e.toJSON() });

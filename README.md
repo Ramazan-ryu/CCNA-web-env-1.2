@@ -1,13 +1,43 @@
 # CCNA Web Lab
 
-**Open the topology editor in your browser: https://ramazan-ryu.github.io/CCNA-web-env-1.2/**
-(drawing only; for real devices, install the full app below and connect your EVE-NG server)
+**Open it in your browser, nothing to install: https://ramazan-ryu.github.io/CCNA-web-env-1.2/**
 
-Draw network topologies in the browser and run them on **real virtual devices managed by your own EVE-NG server**.
+There are two versions:
 
-The app is the user interface and control plane. EVE-NG runs the devices. Nothing here is simulated: a node is shown as running only when EVE-NG says so, and terminal output comes only from the node.
+| | Website | Full app |
+|---|---|---|
+| Devices | Simulated in your browser, like Packet Tracer, and labelled so | Real virtual devices on your own EVE-NG server |
+| Command line | Cisco-style commands, Linux and Windows network commands | Whatever the real system offers |
+| Install | Nothing | Node.js and an EVE-NG server |
+| Saved | In that browser. Export a lab to back it up | On your server |
 
-## Start
+The full app never simulates: a node is shown as running only when EVE-NG says so, and terminal output comes only from the node.
+
+## Website: first steps
+
+1. **New lab** > **First network** > **Create lab**.
+2. Double-click **PC1** and type `ping 192.168.2.10`.
+3. Double-click **R1** and type `enable`, then `show ip interface brief`. Press `?` for help and Tab to complete a word.
+
+To build your own, add devices from the left, connect them with **Cable**, then type commands or fill in the address panel. PCs and servers can be Linux or Windows.
+
+**Simulated:** VLANs, trunks, spanning tree, EtherChannel, port security, static routes, OSPF, HSRP, DHCP, NAT, access lists, SSH and Telnet between devices, IPv6 addresses and static routes, DNS and web servers. **More > Packet list** shows where a packet was dropped and why.
+
+**Not simulated:** EIGRP, BGP, OSPFv3, wireless, VPN, IPv6 access lists, and anything on Linux or Windows other than network commands. A firewall works as a router with access lists and NAT. The simulator is original code and contains no Cisco software.
+
+## Import and export
+
+| Program | Import | Export |
+|---|---|---|
+| EVE-NG | `.unl`, `.zip` | `.zip` for its Import page, `.unl` |
+| GNS3 2.2 | `.gns3`, `.gns3project` | `.gns3project`, `.gns3` |
+| Cisco Modeling Labs | `.yaml` | `.yaml` |
+| This app | `.json` | `.json` |
+| Cisco Packet Tracer | no | a kit: build plan, addresses and a config file per device |
+
+Packet Tracer's `.pkt` is encrypted and Cisco does not publish the format, so it can be neither opened nor created here. Exported files contain no device images; install those in the target program.
+
+## Full app: start
 
 Needs Node.js 22.13 or newer.
 
@@ -28,7 +58,7 @@ For other people to reach it, use HTTPS: see [deployment](docs/DEPLOYMENT.md).
 | Feature | Works without EVE-NG | Needs an EVE-NG server | Also needs your licensed images |
 |---|---|---|---|
 | Draw, label, arrange, undo, save, share, duplicate labs | yes | | |
-| Import and export `.unl` and `.json` | yes | | |
+| Import and export (see above) | yes | | |
 | Starter topologies (original drawings, no vendor files) | yes | | |
 | Users, activity log, 7 languages, light and dark theme | yes | | |
 | Connection health and server load | | yes | |
@@ -37,14 +67,13 @@ For other people to reach it, use HTTPS: see [deployment](docs/DEPLOYMENT.md).
 | Start, stop, restart, reset nodes | | yes | yes, same exception |
 | Real device consoles | | yes | yes, same exception |
 
-Cisco Packet Tracer is not part of this: it has no server or API to connect to, and its files cannot be opened here.
-
 ## Limits of this version
 
 - One EVE-NG server. The adapter and the database already carry a server id for more.
 - Telnet consoles only. VNC and RDP nodes start normally, but the app says it cannot show their console.
 - EVE-NG Community runs one lab at a time through this app, because its console ports repeat between labs of one account.
-- Text boxes and pictures inside an imported `.unl` are listed as not imported.
+- What an imported file holds but this app cannot show, such as pictures, is listed after the import.
+- GNS3 exports carry the drawing and PC addresses, but not router configurations, because their routers need an image first.
 - Developed against EVE-NG's documentation, the open-source UNetLab code and a test double. On a real **EVE-NG 6.2.0-4 Community** server (24 December 2026) the sign-in check, network types, device types and node list were read and match. **Creating labs, starting nodes and consoles have not been run there yet**: use the [acceptance list](docs/DEPLOYMENT.md#first-check-on-your-server).
 
 ## Documents
@@ -56,8 +85,8 @@ Cisco Packet Tracer is not part of this: it has no server or API to connect to, 
 ## Development
 
 ```bash
-npm test             # backend, sync, console gateway and translations
-npm run build:pages  # the drawing-only site, published from the gh-pages branch
+npm test             # backend, sync, consoles, simulator, file formats and translations
+npm run build:pages  # the website, published from the gh-pages branch
 ```
 
 `tests/fake-eve.js` imitates EVE-NG for tests only. The app cannot load it.

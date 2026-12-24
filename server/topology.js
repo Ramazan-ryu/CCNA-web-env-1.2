@@ -1,13 +1,12 @@
 /** Browser topology model: checks, and conversion from and to EVE-NG .unl files. */
 import { XMLParser } from 'fast-xml-parser';
-import { randomUUID } from 'node:crypto';
 import { AppError } from './errors.js';
-import { id as newId } from './crypto.js';
+import { addNets, empty, guessRole, iolName, labToUnl, unlToLab } from '../web/js/formats.js';
+export { addNets, empty, guessRole, iolName };
 
 export const ROLES = ['router', 'switch', 'firewall', 'server', 'pc'];
 const NAME = /^[A-Za-z0-9_-]{1,40}$/; // EVE-NG's own node name rule
 const LAB = /^[\p{L}\p{N} ._()-]{1,80}$/u;
-export const empty = () => ({ nodes: [], nets: [], links: [], labels: [] });
 
 const n = (v, lo, hi, dflt = null) => { if (v === null || v === undefined || v === '') return dflt; const x = Number(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, Math.round(x))) : dflt; };
 const s = (v, max) => v === null || v === undefined ? null : String(v).slice(0, max);
@@ -68,72 +67,9 @@ export function validate(t, limits = {}) {
   return out;
 }
 
-export function guessRole(template = '', icon = '') {
-  const v = (template + ' ' + icon).toLowerCase();
-  if (/fire|asa|ftd|forti|palo|checkpoint|cpsg|pfsense|srx|sophos/.test(v)) return 'firewall';
-  if (/l2|switch|veos|nxos|cumulus/.test(v)) return 'switch';
-  if (/vpcs|desktop|win|host|pc/.test(v)) return 'pc';
-  if (/linux|server|docker|vmware/.test(v)) return 'server';
-  return 'router';
-}
-
-/* ---------- .unl ---------- */
-const arr = v => v === undefined || v === '' ? [] : Array.isArray(v) ? v : [v];
-const KNOWN = ['id', 'name', 'type', 'template', 'image', 'ram', 'cpu', 'ethernet', 'serial', 'nvram', 'idlepc', 'delay', 'console', 'icon', 'left', 'top', 'config'];
-
+/* ---------- .unl: same converter as the browser, with a server-side XML parser ---------- */
 export function fromUnl(xml) {
   if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new AppError('IMPORT_INVALID', 422);
-  let d; try { d = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', textNodeName: '#', parseAttributeValue: false, parseTagValue: false, trimValues: true }).parse(xml, true); } catch (e) { throw new AppError('IMPORT_INVALID', 422, {}, e.message); }
-  const lab = d.lab; if (!lab || typeof lab !== 'object') throw new AppError('IMPORT_INVALID', 422);
-  const top = lab.topology || {}, t = empty(), nodeOf = new Map(), netEnds = new Map(), netRaw = new Map(), configs = new Map(), lost = [];
-  for (const c of arr(((lab.objects || {}).configs || {}).config)) if (c && c['#']) configs.set(c['@id'], Buffer.from(c['#'], 'base64').toString('utf8'));
-  for (const w of arr((top.networks || {}).network)) { netRaw.set(w['@id'], w); netEnds.set(w['@id'], []); }
-  for (const w of arr((top.nodes || {}).node)) {
-    const g = k => w['@' + k], extra = {};
-    for (const [k, v] of Object.entries(w)) if (k[0] === '@' && !KNOWN.includes(k.slice(1))) extra[k.slice(1)] = v;
-    for (const sl of arr(w.slot)) extra['slot' + sl['@id']] = sl['@module'];
-    const o = { id: newId(), name: g('name'), role: guessRole(g('template'), g('icon')), x: parseInt(g('left')) || 0, y: parseInt(g('top')) || 0, template: g('template'), type: g('type'), image: g('image') || null, icon: g('icon'), ram: g('ram'), cpu: g('cpu'), ethernet: g('ethernet'), serial: g('serial'), nvram: g('nvram'), idlepc: g('idlepc'), delay: g('delay'), console: g('console'), config: configs.get(g('id')) || null, extra };
-    nodeOf.set(g('id'), o); t.nodes.push(o);
-    for (const i of arr(w.interface)) if (i['@type'] !== 'serial') { const e = netEnds.get(i['@network_id']); if (e) e.push({ node: o.id, port: Number(i['@id']) }); }
-  }
-  for (const w of arr((top.nodes || {}).node)) for (const i of arr(w.interface)) if (i['@type'] === 'serial') {
-    const a = nodeOf.get(w['@id']), b = nodeOf.get(i['@remote_id']); if (!b) continue;
-    if (Number(w['@id']) < Number(i['@remote_id'])) t.links.push({ id: newId(), kind: 'serial', a: { node: a.id, port: Number(i['@id']) }, b: { node: b.id, port: Number(i['@remote_if']) } });
-  }
-  addNets(t, [...netRaw].map(([k, w]) => ({ name: w['@name'], type: w['@type'], left: parseInt(w['@left']) || 0, top: parseInt(w['@top']) || 0, ends: netEnds.get(k) })));
-  for (const x of arr(((lab.objects || {}).textobjects || {}).textobject)) lost.push('textobject:' + x['@name']);
-  for (const x of arr(((lab.objects || {}).pictures || {}).picture)) lost.push('picture:' + x['@name']);
-  return { name: lab['@name'] || 'Imported lab', description: typeof lab.description === 'string' ? lab.description : '', topology: clean(t), lost };
+  try { const r = unlToLab(new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', textNodeName: '#', parseAttributeValue: false, parseTagValue: false, trimValues: true }).parse(xml, true)); return { ...r, topology: clean(r.topology) }; } catch (e) { throw e instanceof AppError ? e : new AppError('IMPORT_INVALID', 422, {}, e.detail ?? null); }
 }
-/** A plain bridge with two ends is drawn as a cable. Anything else becomes a network object. */
-export function addNets(t, list) {
-  for (const w of list) {
-    if (w.type === 'bridge' && w.ends.length === 2) { t.links.push({ id: newId(), kind: 'ethernet', a: w.ends[0], b: w.ends[1], ...(w.track ? { track: w.track } : {}) }); continue; }
-    if (w.type === 'bridge' && !w.ends.length && w.visible === false) continue;
-    const net = { id: newId(), name: w.name, type: w.type, x: w.left, y: w.top }; t.nets.push(net); if (w.track) net.track = w.track;
-    for (const e of w.ends) t.links.push({ id: newId(), kind: 'ethernet', a: e, b: { net: net.id } });
-  }
-}
-
-const x = v => String(v).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '&#10;');
-export function toUnl({ id, name, description, topology: t }, ifNames = {}) {
-  const at = o => Object.entries(o).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => ` ${k}="${x(v)}"`).join('');
-  const nid = new Map(t.nodes.map((o, i) => [o.id, i + 1])), netId = new Map(t.nets.map((o, i) => [o.id, i + 1])); let next = t.nets.length;
-  const nets = t.nets.map(o => ({ id: netId.get(o.id), type: o.type, name: o.name, left: o.x, top: o.y, visibility: 1 })), ifs = new Map(t.nodes.map(o => [o.id, []]));
-  for (const l of t.links) {
-    const nm = (e, k) => ((ifNames[e.node] || {})[k] || {})[e.port] || (nodeType(t, e.node) === 'iol' ? iolName(e.port, k) : (k === 'serial' ? 's' : 'e') + e.port);
-    if (l.kind === 'serial') { for (const [p, q] of [[l.a, l.b], [l.b, l.a]]) ifs.get(p.node).push({ id: p.port, type: 'serial', name: nm(p, 'serial'), remote_id: nid.get(q.node), remote_if: q.port }); continue; }
-    let k; const nx = [l.a, l.b].find(e => e.net !== undefined);
-    if (nx) k = netId.get(nx.net); else { k = ++next; const [p, q] = [l.a, l.b].map(e => t.nodes.find(o => o.id === e.node)); nets.push({ id: k, type: 'bridge', name: 'Net-' + k, left: Math.round((p.x + q.x) / 2), top: Math.round((p.y + q.y) / 2), visibility: 0 }); }
-    for (const e of [l.a, l.b]) if (e.node !== undefined) ifs.get(e.node).push({ id: e.port, name: nm(e, 'ethernet'), type: 'ethernet', network_id: k });
-  }
-  const nodes = t.nodes.map(o => {
-    const slots = Object.entries(o.extra || {}).filter(([k]) => /^slot\d+$/.test(k)), extra = Object.fromEntries(Object.entries(o.extra || {}).filter(([k]) => !/^slot\d+$/.test(k)));
-    return `      <node${at({ id: nid.get(o.id), name: o.name, type: o.type || 'qemu', template: o.template || '', image: o.image || '', console: o.console, cpu: o.cpu, ram: o.ram, ethernet: o.ethernet, serial: o.serial, nvram: o.nvram, idlepc: o.idlepc, delay: o.delay || 0, icon: o.icon, config: o.config ? 1 : 0, left: o.x, top: o.y, ...extra })}>\n${slots.map(([k, v]) => `        <slot id="${k.slice(4)}" module="${x(v)}"/>\n`).join('')}${ifs.get(o.id).map(i => `        <interface${at(i)}/>\n`).join('')}      </node>`;
-  });
-  const cfg = t.nodes.filter(o => o.config).map(o => `      <config id="${nid.get(o.id)}">${Buffer.from(o.config).toString('base64')}</config>`);
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<lab name="${x(name)}" id="${uuid(id)}" version="1" scripttimeout="300">\n${description ? `  <description>${x(description)}</description>\n` : ''}  <topology>\n    <nodes>\n${nodes.join('\n')}\n    </nodes>\n    <networks>\n${nets.map(w => `      <network${at(w)}/>`).join('\n')}\n    </networks>\n  </topology>\n${cfg.length ? `  <objects>\n    <configs>\n${cfg.join('\n')}\n    </configs>\n  </objects>\n` : ''}</lab>\n`;
-}
-const nodeType = (t, id) => (t.nodes.find(o => o.id === id) || {}).type;
-export const iolName = (p, kind = 'ethernet') => `${kind === 'serial' ? 's' : 'e'}${p % 16}/${p >> 4}`;
-const uuid = () => randomUUID(); // a fresh id, so an import never collides with an existing EVE-NG lab
+export const toUnl = labToUnl;

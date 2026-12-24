@@ -1,8 +1,8 @@
 /**
- * Stands in for the server on the GitHub Pages copy. It only stores drawings, in this browser.
- * It never pretends to run a device: every EVE-NG call answers STATIC_ONLY.
+ * Stands in for the server on the GitHub Pages copy and stores labs in this browser.
+ * Devices there are simulated (js/sim) and labelled as such; every EVE-NG call answers STATIC_ONLY.
  */
-import { uid } from './dom.js';
+import { newId } from './formats.js';
 const KEY = 'ccna-labs'; let mem = null;
 const load = () => { if (!mem) { try { mem = JSON.parse(localStorage.getItem(KEY)) || []; } catch { mem = []; } } return mem; };
 const store = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch { /* private mode: kept until the page closes */ } };
@@ -10,17 +10,23 @@ const fail = code => ({ error: { code, params: {}, detail: null } }), copy = o =
 const empty = () => ({ nodes: [], nets: [], links: [], labels: [] });
 const NAME = /^[\p{L}\p{N} ._()-]{1,80}$/u, list = v => Array.isArray(v) ? v : [];
 
+/** Settings of a simulated device */
+function simOf(o) {
+  if (!o || typeof o !== 'object') return null; const s = v => typeof v === 'string' ? v.slice(0, 64) : null, n = v => Number.isInteger(v) && v >= 0 && v <= 65535 ? v : 0, v = o.svc || {}, p = o.pool;
+  if ('startup' in o) return { startup: o.startup === true ? true : typeof o.startup === 'string' ? o.startup.slice(0, 200000) : null, ...(Array.isArray(o.ports) ? { ports: o.ports.filter(p => /^[A-Za-z]{6,20}[\d/]{1,12}$/.test(p)).slice(0, 64) } : {}) };
+  return { os: o.os === 'windows' ? 'windows' : 'linux', mode: o.mode === 'dhcp' ? 'dhcp' : 'static', ip: s(o.ip), len: n(o.len), gw: s(o.gw), dns: s(o.dns), ip6: s(o.ip6), len6: n(o.len6), gw6: s(o.gw6), ...(o.svc ? { svc: { http: !!v.http, dns: !!v.dns, dhcp: !!v.dhcp } } : {}), records: list(o.records).slice(0, 100).map(r => ({ name: s(r && r.name), ip: s(r && r.ip) })), pool: p && typeof p === 'object' ? { start: s(p.start), max: n(p.max) } : null };
+}
 /** Imported files are untrusted: keep known fields only and refuse links that lead nowhere. */
 export function tidy(t) {
   if (!t || !Array.isArray(t.nodes) || !Array.isArray(t.links) || t.nodes.length > 500 || t.links.length > 3000) return null;
   const s = (v, n) => v === null || v === undefined ? null : String(v).slice(0, n), num = v => Number.isFinite(Number(v)) ? Math.round(Number(v)) : 0, ok = v => /^[\w-]{1,40}$/.test(String(v)), roles = ['router', 'switch', 'firewall', 'server', 'pc'];
-  const o = { nodes: t.nodes.map(n => ({ id: String(n.id), name: s(n.name, 40) || 'Node', role: roles.includes(n.role) ? n.role : 'router', x: num(n.x), y: num(n.y), template: s(n.template, 80), type: s(n.type, 20), image: s(n.image, 200), ethernet: n.ethernet === null || n.ethernet === undefined ? 4 : Math.min(128, Math.max(0, num(n.ethernet))), serial: n.serial ? Math.min(16, num(n.serial)) : null, ram: n.ram ? num(n.ram) : null, cpu: n.cpu ? num(n.cpu) : null, config: s(n.config, 200000) })),
+  const o = { nodes: t.nodes.map(n => ({ id: String(n.id), name: s(n.name, 40) || 'Node', role: roles.includes(n.role) ? n.role : 'router', x: num(n.x), y: num(n.y), template: s(n.template, 80), type: s(n.type, 20), image: s(n.image, 200), ethernet: n.ethernet === null || n.ethernet === undefined ? 4 : Math.min(128, Math.max(0, num(n.ethernet))), serial: n.serial ? Math.min(16, num(n.serial)) : null, ram: n.ram ? num(n.ram) : null, cpu: n.cpu ? num(n.cpu) : null, config: s(n.config, 200000), sim: simOf(n.sim), icon: s(n.icon, 80), nvram: n.nvram ? num(n.nvram) : null, idlepc: s(n.idlepc, 20), delay: num(n.delay), console: s(n.console, 20), extra: Object.fromEntries(Object.entries(n.extra && typeof n.extra === 'object' ? n.extra : {}).filter(([k]) => /^[\w-]{1,40}$/.test(k) && k !== '__proto__').slice(0, 40).map(([k, v]) => [k, s(v, 500)])) })),
     nets: list(t.nets).map(n => ({ id: String(n.id), name: s(n.name, 40) || 'Net', type: s(n.type, 40) || 'bridge', x: num(n.x), y: num(n.y) })), labels: list(t.labels).map(l => ({ id: String(l.id), text: s(l.text, 300) || '', x: num(l.x), y: num(l.y) })) };
   const nodes = new Set(o.nodes.map(n => n.id)), nets = new Set(o.nets.map(n => n.id)), end = e => e && e.net !== undefined ? (nets.has(String(e.net)) ? { net: String(e.net) } : null) : e && nodes.has(String(e.node)) ? { node: String(e.node), port: Math.max(0, num(e.port)) } : null;
   o.links = t.links.map(l => ({ id: String(l.id), kind: l.kind === 'serial' ? 'serial' : 'ethernet', a: end(l.a), b: end(l.b) })); const all = [...o.nodes, ...o.nets, ...o.labels, ...o.links];
   return all.every(x => ok(x.id)) && new Set(all.map(x => x.id)).size === all.length && o.links.every(l => l.a && l.b) ? o : null;
 }
-const add = (name, description, topology) => { const n = String(name || '').trim(), t = tidy(topology || empty()); if (!NAME.test(n)) return fail('LAB_NAME_INVALID'); if (!t) return fail('TOPOLOGY_INVALID'); const l = { id: uid(), name: n, description: String(description || '').slice(0, 2000), topology: t, rev: 1, updated: Date.now() }; load().unshift(l); store(); return { id: l.id }; };
+const add = (name, description, topology) => { const n = String(name || '').trim(), t = tidy(topology || empty()); if (!NAME.test(n)) return fail('LAB_NAME_INVALID'); if (!t) return fail('TOPOLOGY_INVALID'); const l = { id: newId(), name: n, description: String(description || '').slice(0, 2000), topology: t, rev: 1, updated: Date.now() }; load().unshift(l); store(); return { id: l.id }; };
 
 export async function handle(method, path, body = {}) {
   const [, a, id, act] = path.split('?')[0].split('/'), key = `${method} ${a}`, lab = id && load().find(l => l.id === id);
