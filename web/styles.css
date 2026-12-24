@@ -128,3 +128,6 @@ dialog { border: 0; border-radius: 14px; background: var(--bg); color: var(--ink
 }
 .win.phone .things li b { flex: 1 1 45%; } .win.phone .things li span { flex: 0 1 auto; } .win.phone .things li .btn { order: 2; }
 .simctl .row .muted { padding-inline: 10px; }
+.simctl .row { flex: 1 1 300px; min-width: 0; flex-wrap: nowrap; } .simctl .row .btn { flex: none; } .simctl .row > select { flex: 0 0 76px; min-width: 0; } .simctl .row .muted { flex: 1 1 0; min-width: 0; padding-inline: 8px; font-size: 14px; }
+.pdu { container-type: inline-size; } @container (max-width: 380px) { .pdu dl { grid-template-columns: 1fr; gap: 2px; } }
+@media (max-width: 760px) { .simctl .row .muted { font-size: 12px; line-height: 1.2; padding-inline: 2px; } .simctl .row .btn { min-width: 0; padding-inline: 9px; } }
