@@ -13,9 +13,10 @@ const NAME = /^[\p{L}\p{N} ._()-]{1,80}$/u, list = v => Array.isArray(v) ? v : [
 /** Settings of a simulated device */
 function simOf(o) {
   if (!o || typeof o !== 'object') return null; const s = v => typeof v === 'string' ? v.slice(0, 64) : null, n = v => Number.isInteger(v) && v >= 0 && v <= 65535 ? v : 0, v = o.svc || {}, p = o.pool;
-  if ('startup' in o) return { startup: o.startup === true ? true : typeof o.startup === 'string' ? o.startup.slice(0, 200000) : null, ...(Array.isArray(o.ports) ? { ports: o.ports.filter(p => /^[A-Za-z]{6,20}[\d/]{1,12}$/.test(p)).slice(0, 64) } : {}) };
-  return { os: o.os === 'windows' ? 'windows' : 'linux', mode: o.mode === 'dhcp' ? 'dhcp' : 'static', ip: s(o.ip), len: n(o.len), gw: s(o.gw), dns: s(o.dns), ip6: s(o.ip6), len6: n(o.len6), gw6: s(o.gw6), ...(o.svc ? { svc: { http: !!v.http, dns: !!v.dns, dhcp: !!v.dhcp } } : {}), records: list(o.records).slice(0, 100).map(r => ({ name: s(r && r.name), ip: s(r && r.ip) })), pool: p && typeof p === 'object' ? { start: s(p.start), max: n(p.max) } : null };
+  if ('startup' in o) return { startup: o.startup === true ? true : typeof o.startup === 'string' ? o.startup.slice(0, 200000) : null, ...(Array.isArray(o.ports) ? { ports: o.ports.filter(p => /^[A-Za-z]{6,20}[\d/]{1,12}$/.test(p)).slice(0, 64) } : {}), ...ptOf(o) };
+  return { os: o.os === 'windows' ? 'windows' : 'linux', mode: o.mode === 'dhcp' ? 'dhcp' : 'static', ip: s(o.ip), len: n(o.len), gw: s(o.gw), dns: s(o.dns), ip6: s(o.ip6), len6: n(o.len6), gw6: s(o.gw6), ...(o.svc ? { svc: { http: !!v.http, dns: !!v.dns, dhcp: !!v.dhcp } } : {}), records: list(o.records).slice(0, 100).map(r => ({ name: s(r && r.name), ip: s(r && r.ip) })), pool: p && typeof p === 'object' ? { start: s(p.start), max: n(p.max) } : null, ...ptOf(o) };
 }
+const ptOf = o => /^[\w .+-]{1,40}$/.test(o.model || '') ? { model: o.model, ...(Array.isArray(o.modules) ? { modules: o.modules.filter(m => Array.isArray(m) && /^[\d/]{1,12}$/.test(m[0]) && /^[\w ./-]{1,40}$/.test(m[1])).slice(0, 20).map(m => [m[0], m[1]]) } : {}) } : {};
 /** Imported files are untrusted: keep known fields only and refuse links that lead nowhere. */
 export function tidy(t) {
   if (!t || !Array.isArray(t.nodes) || !Array.isArray(t.links) || t.nodes.length > 500 || t.links.length > 3000) return null;

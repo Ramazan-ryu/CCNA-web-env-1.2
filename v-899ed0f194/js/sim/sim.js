@@ -13,7 +13,7 @@ export function simPorts(n, links = []) {
   else if (n.type === 'dynamips') { add(0, 'FastEthernet0/0'); add(1, 'FastEthernet0/1'); }
   else if (n.role === 'switch') { if (!n.type) KINDS.switch.ports.forEach(([p], i) => add(i, p)); else for (let i = 0; i < count; i++) add(i, `GigabitEthernet${i >> 2}/${i & 3}`); }
   else for (let i = 0; i < count; i++) add(i, 'GigabitEthernet0/' + i);
-  const own = (n.sim && n.sim.ports) || configPorts(n.config); if (!HOST(n.role) && !n.type && own.length && own.some(p => !out.some(o => o.name === p))) { out.length = 0; let i = 0; for (const p of own) if (!/^Serial/.test(p)) add(i++, p); for (const p of own) if (/^Serial/.test(p)) add(i++, p, 'serial'); }
+  const own = (n.sim && n.sim.ports) || configPorts(n.config); if (!HOST(n.role) && !n.type && own.length && ((n.sim && n.sim.model) || own.some(p => !out.some(o => o.name === p)))) { out.length = 0; let i = 0; for (const p of own) if (!/^Serial/.test(p)) add(i++, p); for (const p of own) if (/^Serial/.test(p)) add(i++, p, 'serial'); }
   for (const l of links) for (const e of [l.a, l.b]) if (e.node === n.id && !out.some(p => p.id === e.port && p.kind === l.kind)) add(e.port, HOST(n.role) ? 'eth' + e.port : l.kind === 'serial' ? `Serial${e.port >> 4}/${e.port % 16}` : n.type === 'dynamips' ? `FastEthernet${e.port >> 4}/${e.port % 16}` : `GigabitEthernet${n.role === 'switch' ? 1 : 0}/${e.port}`, l.kind);
   return out;
 }
@@ -22,6 +22,7 @@ function configPorts(c) {
   const out = new Set(); for (const m of String(c || '').matchAll(/^\s*int\w* +(?:range +)?([a-z]+ *\d.*)$/gmi)) for (const p of m[1].split(',')) { const q = /^\s*([a-z]+ *(?:\d+\/)+)(\d+)(?:\.\d+)?\s*(?:- *(?:[a-z]+ *(?:\d+\/)+)?(\d+))?\s*$/i.exec(p); if (q) for (let i = +q[2]; i <= Math.min(+(q[3] || q[2]), +q[2] + 63); i++) { const f = ifName(q[1].replace(/\s/g, '') + i); if (f && /^(Gig|Fast|Eth|Ser)/.test(f)) out.add(f); } }
   return [...out].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).slice(0, 64);
 }
+const pt = n => n.sim && n.sim.model ? { model: n.sim.model, ...(n.sim.modules ? { modules: n.sim.modules } : {}) } : {}; // Packet Tracer model, kept for the way back
 /** Address settings inside a VPCS or Linux start script */
 export function hostScript(text) {
   const g = r => (r.exec(text) || [])[1], c = g(/^\s*(?:ip|ip addr(?:ess)? add|ifconfig eth0)\s+(\d+\.\d+\.\d+\.\d+\/\d+)/m), m = /^\s*ifconfig eth0 (?:up )?(\d+\.\d+\.\d+\.\d+) netmask (\S+)/m.exec(text); if (/^\s*(ip dhcp|dhcp|dhclient|udhcpc)\b/m.test(text)) return { mode: 'dhcp' }; if (!c && !m) return {};
@@ -51,8 +52,8 @@ export class Sim {
   }
   /** What is stored with the drawing, so that a lab opens as it was left */
   state(n) {
-    const d = this.dev(n.id); if (!isHost(d)) { const c = running(this.net, d); const own = (n.sim && n.sim.ports) || configPorts(n.config), std = simPorts({ ...n, config: null, sim: null }).map(p => p.name); return { config: c, sim: { startup: d.startup === c ? true : d.startup, ...(!n.type && own.some(p => !std.includes(p)) ? { ports: own } : {}) } }; } const h = d.host, i = d.ifs[NIC], v = i.v6[0], p = h.pools[0], auto = h.mode === 'dhcp';
-    return { config: null, sim: { os: (n.sim && n.sim.os) || 'linux', mode: h.mode, ip: auto ? null : i.ip, len: auto ? 0 : i.len, gw: auto ? null : h.gw, dns: auto ? null : h.dns, ip6: v ? v.ip : null, len6: v ? v.len : 0, gw6: h.gw6, svc: { ...h.svc }, records: h.records, pool: p ? { start: p.start, max: p.max } : null } };
+    const d = this.dev(n.id); if (!isHost(d)) { const c = running(this.net, d); const own = (n.sim && n.sim.ports) || configPorts(n.config), std = simPorts({ ...n, config: null, sim: null }).map(p => p.name); return { config: c, sim: { startup: d.startup === c ? true : d.startup, ...(!n.type && own.some(p => !std.includes(p)) || (n.sim && n.sim.model) ? { ports: own } : {}), ...pt(n) } }; } const h = d.host, i = d.ifs[NIC], v = i.v6[0], p = h.pools[0], auto = h.mode === 'dhcp';
+    return { config: null, sim: { os: (n.sim && n.sim.os) || 'linux', mode: h.mode, ip: auto ? null : i.ip, len: auto ? 0 : i.len, gw: auto ? null : h.gw, dns: auto ? null : h.dns, ip6: v ? v.ip : null, len6: v ? v.len : 0, gw6: h.gw6, svc: { ...h.svc }, records: h.records, pool: p ? { start: p.start, max: p.max } : null, ...pt(n) } };
   }
   /** Writes changed device settings into the drawing. An imported configuration stays untouched until something changes it. */
   collect(T) { let hit = false; for (const n of T.nodes) { if (!this.map.has(n.id)) continue; const st = this.state(n), k = JSON.stringify(st); if (k !== this.snap.get(n.id)) { this.snap.set(n.id, k); Object.assign(n, st); hit = true; } } return hit; }
