@@ -1,6 +1,6 @@
 export const LANGS = { en: 'English', fr: 'Français', de: 'Deutsch', ru: 'Русский', tr: 'Türkçe', az: 'Azərbaycanca', it: 'Italiano' };
 let dict = {}, base = {}; export let lang = 'en';
-const load = async l => (await fetch(`locales/${l}.json`)).json();
+const load = async l => (await fetch(new URL(`../locales/${l}.json`, import.meta.url))).json();
 export async function setLang(l) {
   if (!LANGS[l]) l = 'en'; if (!Object.keys(base).length) base = await load('en'); dict = l === 'en' ? base : await load(l); lang = l; document.documentElement.lang = l; document.title = t('app.name');
   try { localStorage.setItem('lang', l); } catch { /* private mode */ }

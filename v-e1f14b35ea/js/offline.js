@@ -31,7 +31,7 @@ const add = (name, description, topology) => { const n = String(name || '').trim
 export async function handle(method, path, body = {}) {
   const [, a, id, act] = path.split('?')[0].split('/'), key = `${method} ${a}`, lab = id && load().find(l => l.id === id);
   if (key === 'GET me') return { setup: false, user: { id: 'local', username: 'local', role: 'user' } };
-  if (key === 'GET starters') return (await fetch('starters/index.json')).json();
+  if (key === 'GET starters') return (await fetch(new URL('../starters/index.json', import.meta.url))).json();
   if (a !== 'labs') return fail('STATIC_ONLY');
   if (!id) return method === 'GET' ? copy(load()).sort((x, y) => y.updated - x.updated).map(l => ({ id: l.id, name: l.name, description: l.description, owner: 'local', updated: l.updated, level: 'owner', deployed: false, running: 0, nodes: l.topology.nodes, links: l.topology.links.filter(k => k.a.node && k.b.node).map(k => [k.a.node, k.b.node]) })) : add(body.name, body.description, body.topology);
   if (id === 'import') { let j; try { j = JSON.parse(body.text); } catch { return fail('IMPORT_INVALID'); } const r = add(String(j.name || 'Lab').replace(/[^\p{L}\p{N} ._()-]/gu, ' ').trim().slice(0, 80) || 'Lab', j.description, j.topology); return r.error ? r : { ...r, lost: [] }; }
