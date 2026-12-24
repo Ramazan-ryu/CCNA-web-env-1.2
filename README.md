@@ -33,9 +33,18 @@ To build your own, add devices from the left, connect them with **Cable**, then 
 | GNS3 2.2 | `.gns3`, `.gns3project` | `.gns3project`, `.gns3` |
 | Cisco Modeling Labs | `.yaml` | `.yaml` |
 | This app | `.json` | `.json` |
-| Cisco Packet Tracer | no | a kit: build plan, addresses and a config file per device |
+| Cisco Packet Tracer | `.pkt`, through Packet Tracer (see below) | `.pkt`, through Packet Tracer, or a kit to build it by hand |
 
-Packet Tracer's `.pkt` is encrypted and Cisco does not publish the format, so it can be neither opened nor created here. Exported files contain no device images; install those in the target program.
+### Packet Tracer
+
+Cisco encrypts `.pkt` and does not publish the format, so this app does not touch the file. Packet Tracer opens and saves it, and the network travels as code through the free third-party extension [PTBuilder](https://github.com/kimmknight/PTBuilder).
+
+- **From Packet Tracer:** choose **Import lab** and pick the `.pkt`. The page shows the steps: open it in Packet Tracer, **Extensions > Builder Code Editor > Export > Copy**, paste the code here. The code is read, never run.
+- **To Packet Tracer:** choose **Export > Cisco Packet Tracer (.pkt)**, copy the code, then in Packet Tracer **Builder Code Editor > Paste > Run** and **File > Save As**.
+
+Wireless, IoT and other devices this simulator does not know are listed as not imported. DNS and DHCP services on a server have to be set by hand in Packet Tracer. The generated code was checked against the extension's source and documentation, not yet in Packet Tracer itself.
+
+Exported files contain no device images; install those in the target program.
 
 ## Full app: start
 

@@ -24,7 +24,7 @@ export function guessRole(template = '', icon = '') {
   return 'router';
 }
 /** Unique names made of letters, digits, - and _, because EVE-NG and network devices accept nothing else. */
-function namer() { const used = new Set(); return raw => { const b = slug(raw).slice(0, 36) || 'Node'; let n = b, i = 2; while (used.has(n.toLowerCase())) n = `${b}-${i++}`; used.add(n.toLowerCase()); return n; }; }
+export function namer() { const used = new Set(); return raw => { const b = slug(raw).slice(0, 36) || 'Node'; let n = b, i = 2; while (used.has(n.toLowerCase())) n = `${b}-${i++}`; used.add(n.toLowerCase()); return n; }; }
 /** Position of a port on its node. IOL numbers ports e0/0, e0/1 ... as 0, 16 ..., everything else counts 0, 1, 2. */
 const pos = (n, e) => n.type === 'iol' ? (e.port % 16) * 4 + (e.port >> 4) : e.port;
 const used = (t, id) => Math.max(0, ...t.links.flatMap(l => [l.a, l.b]).filter(e => e.node === id).map(e => pos(t.nodes.find(n => n.id === id), e) + 1));
@@ -152,13 +152,13 @@ export function labToCml({ name, description, topology: t }) {
 }
 
 /* ---------- Packet Tracer ----------
- * .pkt is an encrypted format that Cisco does not publish, so it is neither read nor written.
- * The kit gives what a person needs to rebuild the lab there: models, ports, cables and one config file per device. */
+ * .pkt is an encrypted format that Cisco does not publish, so it is neither read nor written. Packet Tracer itself does that, see ptscript.js.
+ * The kit is for people without the extension used there. It gives what a person needs to rebuild the lab there: models, ports, cables and one config file per device. */
 const PT = { router: ['2911', i => i < 3 ? `GigabitEthernet0/${i}` : null], switch: ['2960-24TT', i => i < 24 ? `FastEthernet0/${i + 1}` : i < 26 ? `GigabitEthernet0/${i - 23}` : null], firewall: ['ASA 5506-X', i => i < 8 ? `GigabitEthernet1/${i + 1}` : null], server: ['Server-PT', i => i ? null : 'FastEthernet0'], pc: ['PC-PT', i => i ? null : 'FastEthernet0'] };
 export function labToPacketTracer({ name, description, topology: t }) {
   const nodeOf = by(t.nodes), netOf = by(t.nets), end = e => { if (e.net !== undefined) { const o = netOf.get(e.net); return `${o.name} (${/^pnet/.test(o.type) ? 'Cloud-PT' : 'an extra 2960 switch'}, any free port)`; } const o = nodeOf.get(e.node), i = pos(o, e); return `${o.name} ${PT[o.role][1](i) || `port ${i + 1} (add a network module)`}`; };
   const ios = o => o.role === 'router' || o.role === 'switch' || o.role === 'firewall', w = Math.max(6, ...t.nodes.map(o => o.name.length)), cable = l => { const s = [l.a, l.b].map(e => e.net !== undefined ? 'switch' : nodeOf.get(e.node).role); const host = r => r !== 'switch'; return l.kind === 'serial' ? 'Serial DCE' : host(s[0]) === host(s[1]) ? 'Copper cross-over' : 'Copper straight-through'; };
-  const plan = [name, '='.repeat([...name].length), '', ...(description ? [description, ''] : []), 'Packet Tracer cannot open labs from other programs: .pkt is a closed, encrypted Cisco format.', 'This plan and the config files let you rebuild the lab there by hand.', '', '1. PLACE THESE DEVICES', ...t.nodes.map(o => `   ${o.name.padEnd(w)}  ${PT[o.role][0]}`), ...t.nets.map(o => `   ${o.name.padEnd(w)}  ${/^pnet/.test(o.type) ? 'Cloud-PT' : '2960-24TT'}`), '', '2. CONNECT THEM', ...t.links.map(l => `   ${end(l.a)}  <->  ${end(l.b)}   [${cable(l)}]`), '', '3. LOAD THE CONFIGS', '   Click a router or switch > Config > Startup Config > Load, choose configs/<device>.txt, then restart it.', '   Port names in a config made for another program may need changing to the names in step 2.', ...(t.nodes.some(o => o.sim && (o.sim.ip || o.sim.mode === 'dhcp')) ? ['', '4. SET THE ADDRESSES (click a PC or server > Desktop > IP Configuration)', ...t.nodes.filter(o => o.sim && (o.sim.ip || o.sim.mode === 'dhcp')).map(o => `   ${o.name.padEnd(w)}  ${o.sim.mode === 'dhcp' ? 'DHCP' : `${o.sim.ip}/${o.sim.len}   gateway ${o.sim.gw || '-'}   DNS ${o.sim.dns || '-'}`}`)] : []), ...(t.labels.length ? ['', 'NOTES IN THE DRAWING', ...t.labels.map(l => '   ' + l.text.replace(/\n/g, ' / '))] : []), ''].join('\r\n');
+  const plan = [name, '='.repeat([...name].length), '', ...(description ? [description, ''] : []), 'This plan and the config files let you rebuild the lab in Packet Tracer by hand, without any extension.', '', '1. PLACE THESE DEVICES', ...t.nodes.map(o => `   ${o.name.padEnd(w)}  ${PT[o.role][0]}`), ...t.nets.map(o => `   ${o.name.padEnd(w)}  ${/^pnet/.test(o.type) ? 'Cloud-PT' : '2960-24TT'}`), '', '2. CONNECT THEM', ...t.links.map(l => `   ${end(l.a)}  <->  ${end(l.b)}   [${cable(l)}]`), '', '3. LOAD THE CONFIGS', '   Click a router or switch > Config > Startup Config > Load, choose configs/<device>.txt, then restart it.', '   Port names in a config made for another program may need changing to the names in step 2.', ...(t.nodes.some(o => o.sim && (o.sim.ip || o.sim.mode === 'dhcp')) ? ['', '4. SET THE ADDRESSES (click a PC or server > Desktop > IP Configuration)', ...t.nodes.filter(o => o.sim && (o.sim.ip || o.sim.mode === 'dhcp')).map(o => `   ${o.name.padEnd(w)}  ${o.sim.mode === 'dhcp' ? 'DHCP' : `${o.sim.ip}/${o.sim.len}   gateway ${o.sim.gw || '-'}   DNS ${o.sim.dns || '-'}`}`)] : []), ...(t.labels.length ? ['', 'NOTES IN THE DRAWING', ...t.labels.map(l => '   ' + l.text.replace(/\n/g, ' / '))] : []), ''].join('\r\n');
   return [{ name: 'BUILD-PLAN.txt', data: plan }, ...t.nodes.filter(ios).map(o => ({ name: `configs/${slug(o.name)}.txt`, data: (o.config || `hostname ${o.name}\n!\nend\n`).replace(/\r?\n/g, '\r\n') }))];
 }
 
@@ -190,7 +190,7 @@ export async function unzip(b, want) {
 }
 
 /* ---------- entry points ---------- */
-export const EXPORTS = ['eve', 'unl', 'gns3project', 'gns3', 'cml', 'pt', 'json'];
+export const EXPORTS = ['ptb', 'eve', 'unl', 'gns3project', 'gns3', 'cml', 'pt', 'json'];
 export function write(kind, lab, { yaml, ifNames } = {}) {
   const f = slug(lab.name), file = (name, data, type) => ({ name, data, type }), J = o => JSON.stringify(o, null, 2);
   if (kind === 'unl') return file(f + '.unl', labToUnl(lab, ifNames), 'application/xml');

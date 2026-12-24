@@ -36,6 +36,7 @@ The browser never learns the EVE-NG address, account or console ports. (Administ
 | Sync | `server/eve/sync.js` | Topology to EVE-NG and back, one result per object |
 | Topology model | `server/topology.js` | Checks before anything is stored |
 | File formats | `web/js/formats.js` | EVE-NG, GNS3, CML, Packet Tracer kit. Shared by browser and server |
+| Packet Tracer | `web/js/ptscript.js` | Writes and reads PTBuilder code. Packet Tracer handles the `.pkt` file itself |
 | Simulator, website only | `web/js/sim/` | `engine.js` moves frames and packets, `ios.js` and `host.js` are the command lines, `sim.js` follows the drawing, `export.js` fits port names to the target program |
 | Console gateway | `server/consoles.js` | WebSocket to telnet, replay after a dropped connection |
 
