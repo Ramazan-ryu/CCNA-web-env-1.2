@@ -19,7 +19,7 @@ export function clean(t) {
   if (!t || typeof t !== 'object' || !Array.isArray(t.nodes) || !Array.isArray(t.links)) throw new AppError('TOPOLOGY_INVALID', 422);
   if (t.nodes.length > 500 || t.links.length > 3000 || (t.labels || []).length > 500 || (t.nets || []).length > 300) throw new AppError('TOPOLOGY_TOO_BIG', 422);
   const ids = new Set(), take = v => { const k = key(v); if (!k || ids.has(k)) throw new AppError('TOPOLOGY_INVALID', 422, {}, 'duplicate or bad id'); ids.add(k); return k; };
-  const like = { laptop: 'pc', phone: 'pc', iot: 'pc', ipphone: 'pc', ap: 'switch' }; // devices only the simulator knows
+  const like = { laptop: 'pc', phone: 'pc', iot: 'pc', ipphone: 'pc', ap: 'switch', wlc: 'server' }; // devices only the simulator knows
   const nodes = t.nodes.map(o => ({
     id: take(o.id), name: s(o.name, 40) || 'Node', role: ROLES.includes(o.role) ? o.role : like[o.role] || 'router', x: n(o.x, -20000, 20000, 0), y: n(o.y, -20000, 20000, 0),
     template: s(o.template, 80), type: s(o.type, 20), image: s(o.image, 200), icon: s(o.icon, 80), ram: n(o.ram, 1, 1048576), cpu: n(o.cpu, 1, 128), ethernet: n(o.ethernet, 0, 128), serial: n(o.serial, 0, 16), nvram: n(o.nvram, 0, 65536),

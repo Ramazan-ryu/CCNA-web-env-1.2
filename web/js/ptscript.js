@@ -8,7 +8,7 @@ import { IP } from './sim/engine.js';
 
 /* ---------- to Packet Tracer ---------- */
 const S = JSON.stringify, seq = (n, f) => Array.from({ length: n }, (_, i) => f(i)), FA = n => seq(n, i => 'FastEthernet0/' + (i + 1)), SWITCH = [...FA(24), 'GigabitEthernet0/1', 'GigabitEthernet0/2'];
-const PHY = /(?:GigabitEthernet|FastEthernet|Ethernet|Serial)\d+(?:\/\d+)+/g;
+const PHY = /(?:TenGigabitEthernet|GigabitEthernet|FastEthernet|Ethernet|Serial)\d+(?:\/\d+)+/g;
 /** Configuration text as commands to type, one block after another. "show run" leaves out "no shutdown", so it is added. */
 function commands(o, map, router, l3) {
   const out = []; let open = null, body = []; const close = () => {
@@ -31,18 +31,19 @@ export function toScript({ topology: t }) {
   const air = new Map(airLinks(t));
   for (const n of t.nodes) {
     const s = n.sim || {}, key = (kind, id) => `${n.id}|${kind}|${id}`;
-    if (n.role === 'ap') { place(n, 'AccessPoint-PT'); group.set(n.id, 'switch'); port.set(key('ethernet', 0), 'Port 0'); notes.push(`${n.name}: Wi-Fi "${s.ssid || ''}"`); continue; }
+    if (n.role === 'ap') { place(n, 'AccessPoint-PT'); group.set(n.id, 'switch'); port.set(key('ethernet', 0), 'Port 0'); notes.push(`${n.name}: ${s.mode === 'wlc' ? 'WLC' : `Wi-Fi "${s.ssid || ''}"`}`); continue; }
+    if (n.role === 'wlc') { place(n, 'WLC-2504'); group.set(n.id, 'host'); port.set(key('ethernet', 0), 'GigabitEthernet1'); notes.push(`${n.name}: ${s.ip || ''} ${((s.wlc || {}).wlans || []).map(w => `WLAN "${w.ssid}"`).join(', ')}`); continue; }
     if (AIR(n.role) && (air.has(n.id) || (s.wifi || {}).ssid)) notes.push(`${n.name}: Wi-Fi "${(s.wifi || {}).ssid || ''}"`);
     if (n.role === 'ipphone') { place(n, '7960'); group.set(n.id, 'phone'); port.set(key('ethernet', 0), 'Switch'); port.set(key('ethernet', 1), 'PC'); continue; }
     if (n.role === 'phone' || n.role === 'iot') { place(n, s.model || (n.role === 'phone' ? 'SMARTPHONE-PT' : PT_THINGS[(s.thing || {}).type] || 'Light')); continue; }
     if (HOST(n.role)) {
       place(n, s.model || ({ server: 'Server-PT', laptop: 'Laptop-PT' }[n.role] || 'PC-PT')); group.set(n.id, 'host'); ends(n.id).filter(l => l.kind === 'ethernet').forEach((l, i) => { const e = l.a.node === n.id ? l.a : l.b; if (!i) port.set(key(l.kind, e.port), 'FastEthernet0'); });
       if (s.mode === 'dhcp') conf.push(`configurePcIp(${S(n.name)}, true);`); else if (IP.isV4(s.ip)) conf.push(`configurePcIp(${S(n.name)}, false, ${S(s.ip)}, ${S(IP.mask(s.len))}${s.gw || s.dns ? ', ' + S(s.gw || '') : ''}${s.dns ? ', ' + S(s.dns) : ''});`); if (s.ip6) conf.push(`configurePcIpv6(${S(n.name)}, false, ${S(s.ip6)}, ${s.len6 || 64}${s.gw6 ? ', ' + S(s.gw6) : ''});`);
-      const v = s.svc || {}; if (v.dhcp) notes.push(`${n.name}: DHCP`); if (v.dns) notes.push(`${n.name}: DNS${(s.records || []).map(r => ` ${r.name}=${r.ip}`).join(',')}`); continue;
+      const v = s.svc || {}; for (const k of ['tftp', 'syslog', 'mail', 'aaa']) if (v[k]) notes.push(`${n.name}: ${k.toUpperCase()}`); if (v.dhcp) notes.push(`${n.name}: DHCP`); if (v.dns) notes.push(`${n.name}: DNS${(s.records || []).map(r => ` ${r.name}=${r.ip}`).join(',')}`); continue;
     }
-    const sw = n.role === 'switch', from = simPorts(n, t.links), map = new Map(), used = new Set(ends(n.id).map(l => { const e = l.a.node === n.id ? l.a : l.b; return l.kind + e.port; })), cfg = n.config || `hostname ${n.name}`, l3 = sw && (/^3560/.test(s.model || '') || /^ip routing$/m.test(cfg) || /^\s+no switchport$/m.test(cfg)); let model;
+    const sw = n.role === 'switch', from = simPorts(n, t.links), map = new Map(), used = new Set(ends(n.id).map(l => { const e = l.a.node === n.id ? l.a : l.b; return l.kind + e.port; })), cfg = n.config || `hostname ${n.name}`, l3 = sw && ((s.layer === 3) || /^3560/.test(s.model || '') || /^ip routing$/m.test(cfg) || /^\s+no switchport$/m.test(cfg)); let model;
     if (s.model) { model = s.model; for (const [slot, m] of s.modules || []) mod.push(`addModule(${S(n.name)}, ${S(slot)}, ${S(m)});`); for (const p of from) map.set(p.name, p.name); }
-    else if (sw) { model = l3 ? '3560-24PS' : '2960-24TT'; const eth = from.filter(p => p.kind === 'ethernet'); eth.forEach((p, i) => { if (SWITCH[i]) map.set(p.name, SWITCH[i]); }); }
+    else if (sw) { model = l3 ? '3560-24PS' : '2960-24TT'; const eth = from.filter(p => p.kind === 'ethernet'); const busy = p => used.has(p.kind + p.id); eth.forEach((p, i) => { if (SWITCH[i]) map.set(p.name, SWITCH[i]); }); for (const p of eth.slice(26).filter(busy)) { const o = eth.slice(0, 26).reverse().find(q => map.has(q.name) && !busy(q) && !new RegExp(`^interface ${q.name}\\n `, 'm').test(cfg)); if (o) { map.set(p.name, map.get(o.name)); map.delete(o.name); notes.push(`${n.name}: ${p.name} > ${map.get(p.name)}`); } } }
     else {
       model = '2911'; let slot = 0, free = ['GigabitEthernet0/0', 'GigabitEthernet0/1', 'GigabitEthernet0/2'], ser = [];
       for (const p of from) { // three built-in ports, then one expansion card per extra port that is really used
@@ -68,7 +69,7 @@ export function toScript({ topology: t }) {
 
 /* ---------- from Packet Tracer ---------- */
 const MODELS = { 1841: ['FastEthernet0/0', 'FastEthernet0/1'], 1941: ['GigabitEthernet0/0', 'GigabitEthernet0/1'], 2811: ['FastEthernet0/0', 'FastEthernet0/1'], 2901: ['GigabitEthernet0/0', 'GigabitEthernet0/1'], 2911: ['GigabitEthernet0/0', 'GigabitEthernet0/1', 'GigabitEthernet0/2'], '2620XM': ['FastEthernet0/0'], '2621XM': ['FastEthernet0/0', 'FastEthernet0/1'], ISR4321: ['GigabitEthernet0/0/0', 'GigabitEthernet0/0/1'], ISR4331: ['GigabitEthernet0/0/0', 'GigabitEthernet0/0/1', 'GigabitEthernet0/0/2'], '2950-24': FA(24), '2950T-24': SWITCH, '2960-24TT': SWITCH, '3560-24PS': SWITCH, '3650-24PS': seq(24, i => 'GigabitEthernet1/0/' + (i + 1)) };
-const roleOf = m => /^(1841|1941|26\d\dXM|2811|2901|2911|819|829|CGR|ISR|Router-PT)/.test(m) ? 'router' : /^(29[56]0|3560|3650|IE-|Switch-PT)/.test(m) ? 'switch' : /^(5505|5506)/.test(m) ? 'firewall' : /^Server-PT/.test(m) ? 'server' : /^(PC-PT|Printer-PT|WiredEndDevice)/.test(m) ? 'pc' : /^Laptop-PT/.test(m) ? 'laptop' : /^(SMARTPHONE-PT|TabletPC-PT|WirelessEndDevice)/.test(m) ? 'phone' : m === '7960' ? 'ipphone' : /^AccessPoint-PT/.test(m) ? 'ap' : Object.values(PT_THINGS).includes(m) ? 'iot' : /^(Hub-PT|Bridge-PT|Repeater-PT|Cloud-PT)/.test(m) ? 'net' : null;
+const roleOf = m => /^WLC-/.test(m) ? 'wlc' : /^(1841|1941|26\d\dXM|2811|2901|2911|819|829|CGR|ISR|Router-PT)/.test(m) ? 'router' : /^(29[56]0|3560|3650|IE-|Switch-PT)/.test(m) ? 'switch' : /^(5505|5506)/.test(m) ? 'firewall' : /^Server-PT/.test(m) ? 'server' : /^(PC-PT|Printer-PT|WiredEndDevice)/.test(m) ? 'pc' : /^Laptop-PT/.test(m) ? 'laptop' : /^(SMARTPHONE-PT|TabletPC-PT|WirelessEndDevice)/.test(m) ? 'phone' : m === '7960' ? 'ipphone' : /^AccessPoint-PT/.test(m) ? 'ap' : Object.values(PT_THINGS).includes(m) ? 'iot' : /^(Hub-PT|Bridge-PT|Repeater-PT|Cloud-PT)/.test(m) ? 'net' : null;
 /** The extension sends commands without indentation. Puts the block structure of "show run" back. */
 const BLOCK = /^(interface|router|line|vlan \d|ip dhcp pool|ip access-list|ipv6 router|telephony-service|ephone(-dn)? \d|class-map|policy-map)\b/i, TOP = /^(no )?(hostname|username|enable (secret|password)|service|ip (route|routing|nat (inside|outside) source|nat pool|dhcp excluded|domain|classless|flow|cef|name-server|ssh|default-gateway|forward-protocol|http)|ipv6 (route|unicast|cef)|access-list|banner|spanning-tree (mode|extend|vlan|portfast default)|cdp run|lldp run|snmp-server|logging (host|trap|buffered|\d)|ntp|license|boot|aaa|vtp|crypto|clock)\b/i;
 export function indent(text) {

@@ -25,6 +25,11 @@ To build your own, add devices from the left, connect them with **Cable**, then 
 - **Cables:** copper straight-through and cross-over, fiber optic (gigabit ports), serial and console. Automatic picks the right copper cable.
 - **More ports:** the panel adds network cards to computers and servers, Ethernet ports to routers and switches, and serial modules to routers. A Linux server with two cards routes after `sysctl -w net.ipv4.ip_forward=1`.
 - **Firewall:** double-click it to open its windows: quick setup, interfaces and VLANs, rules, NAT with port forwarding, DHCP, routes and a log. Every change is made with ordinary commands, which the window shows.
+- **Ports:** select a device, choose the kind of port and how many, and press **Add**: FastEthernet, GigabitEthernet (copper or fiber), TenGigabitEthernet, a serial module, a network card or a Wi-Fi card.
+- **Switches:** a layer 2 switch has VLANs only. A layer 3 switch also accepts `ip routing` and `no switchport`.
+- **Server programs:** open the desktop of a computer or server for a network test, remote login, files, Syslog, firewall and mail. **Services** has web, DNS, DHCP, TFTP, Syslog, mail, RADIUS/TACACS+ and IoT.
+- **Access control:** standard, extended, named and IPv6 access lists, lists on switch ports, VLAN access maps, port security, DHCP snooping, ARP inspection, and logins checked by a RADIUS or TACACS+ server (`aaa new-model`).
+- **Wi-Fi controller (WLC):** give it an address, add networks, then set **Managed by** on each access point. A network can be open, use one password, or check users by RADIUS, and can have its own VLAN. The access point puts clients straight into that VLAN, so its switch port must be a trunk.
 - **Wi-Fi:** add an access point, then choose its network on a laptop, smartphone or IoT device. The circle shows the range. A device outside it loses the connection.
 - **IP phones:** the router needs DHCP with `option 150` and `telephony-service`; the phone's panel shows the commands. A PC can be connected behind the phone, with a voice VLAN on the switch.
 - **IoT:** turn on the IoT service on a server, enter its address on each device, then open **My devices** on a computer or smartphone. **Automation** there makes rules such as "motion turns on the lamp".
@@ -32,7 +37,7 @@ To build your own, add devices from the left, connect them with **Cable**, then 
 
 **Simulated:** VLANs, trunks, spanning tree, EtherChannel, port security, static routes, OSPF, HSRP, DHCP, NAT, access lists, SSH and Telnet between devices, IPv6 addresses and static routes, DNS and web servers, IP telephony with calls and sound, Wi-Fi with a password and range, a stateful firewall (`ip inspect`), and IoT devices with rules. **More > Packet list** shows where a packet was dropped and why.
 
-**Not simulated:** EIGRP, BGP, OSPFv3, VPN, IPv6 access lists, wireless controllers, walls and radio interference, calls between two people on different computers, and anything on Linux or Windows other than network commands and the listed apps. On the command line a firewall works like a router, not like a Cisco ASA. The simulator is original code and contains no Cisco software.
+**Not simulated:** EIGRP, BGP, OSPFv3, VPN, 802.1X on cable ports, MAC access lists, time ranges, the command line of a Wi-Fi controller, walls and radio interference, calls between two people on different computers, and anything on Linux or Windows other than network commands and the listed apps. On the command line a firewall works like a router, not like a Cisco ASA. The simulator is original code and contains no Cisco software.
 
 ## Import and export
 
@@ -90,7 +95,7 @@ For other people to reach it, use HTTPS: see [deployment](docs/DEPLOYMENT.md).
 - One EVE-NG server. The adapter and the database already carry a server id for more.
 - Telnet consoles only. VNC and RDP nodes start normally, but the app says it cannot show their console.
 - EVE-NG Community runs one lab at a time through this app, because its console ports repeat between labs of one account.
-- For EVE-NG, GNS3 and CML, laptops, smartphones and IoT devices are exported as computers, access points and IP phones as bridges, and serial cables between routers as Ethernet. A firewall is exported as a router. Its `ip inspect` protection does not work on CML IOL-XE images.
+- For EVE-NG, GNS3 and CML, laptops, smartphones and IoT devices are exported as computers, access points and IP phones as bridges, a Wi-Fi controller as a server, added ports as ordinary ones, and serial cables between routers as Ethernet. A firewall is exported as a router. Its `ip inspect` protection does not work on CML IOL-XE images.
 - What an imported file holds but this app cannot show, such as pictures, is listed after the import.
 - GNS3 exports carry the drawing and PC addresses, but not router configurations, because their routers need an image first.
 - Developed against EVE-NG's documentation, the open-source UNetLab code and a test double. On a real **EVE-NG 6.2.0-4 Community** server (24 December 2026) the sign-in check, network types, device types and node list were read and match. **Creating labs, starting nodes and consoles have not been run there yet**: use the [acceptance list](docs/DEPLOYMENT.md#first-check-on-your-server).

@@ -2,10 +2,13 @@
 import { h, btn, fill, icon, select, field, toast, whenIdle } from './dom.js';
 import { t, lang } from './i18n.js';
 import { firewall } from './simfw.js';
+import { controller } from './simwlc.js';
+import * as apps from './simapps.js';
+import { RADIO } from './sim/sim.js';
 import * as sound from './simsound.js';
 import { addresses, services, wifi, thingState } from './simpanel.js';
 
-const APPS = { pc: ['ip', 'term', 'web', 'iot', 'serial'], laptop: ['wifi', 'ip', 'term', 'web', 'iot', 'serial'], server: ['ip', 'term', 'svc', 'web'], phone: ['wifi', 'ip', 'web', 'iot'] }, IC = { ip: 'net', term: 'terminal', web: 'globe', iot: 'lamp', serial: 'cable', wifi: 'wifi', svc: 'gear' };
+const PC = ['ip', 'term', 'web', 'test', 'remote', 'files', 'mail', 'guard', 'iot', 'serial'], APPS = { pc: PC, laptop: PC, server: ['ip', 'term', 'svc', 'web', 'test', 'remote', 'files', 'logs', 'guard', 'mail', 'iot', 'serial'], phone: ['ip', 'web', 'test', 'mail', 'iot'] }, appsOf = n => [...(RADIO(n) ? ['wifi'] : []), ...APPS[n.role]], WIN = ['firewall', 'wlc'], IC = { test: 'pulse', remote: 'remote', files: 'folder', logs: 'text', guard: 'firewall', mail: 'mail', ip: 'net', term: 'terminal', web: 'globe', iot: 'lamp', serial: 'cable', wifi: 'wifi', svc: 'gear' };
 export class Desk {
   /** @param on { node(id), terminal(node), serial(node) } what a window can ask the editor for */
   constructor(root, sim, on) { Object.assign(this, { root, sim, on, wins: new Map(), last: new Map() }); }
@@ -24,12 +27,12 @@ export class Desk {
   destroy() { sound.stop(); for (const id of [...this.wins.keys()]) this.close(id); }
   app(w, a) { const n = this.on.node(w.id); if (a === 'term') return this.on.terminal(n); if (a === 'serial') return this.on.serial(n); w.app = a; this.draw(w); w.el.querySelector('.winbody input, .winbody select, .winbody button')?.focus(); }
   draw(w) {
-    const n = this.on.node(w.id), d = this.sim.dev(w.id), r = n.role, os = ['phone', 'ipphone', 'firewall'].includes(r) ? r : (n.sim && n.sim.os) || 'linux', keep = w.el.contains(document.activeElement), bar = h('header', { class: 'wintop' }, w.app && !['ipphone', 'firewall'].includes(r) && btn(t('desk.back'), () => { w.app = null; this.draw(w); }, { ic: 'back', only: true, kind: 'ghost' }), h('b', {}, n.name), h('span', {}, w.app ? t('app2.' + w.app) : ''), btn(t('close'), () => this.close(w.id), { ic: 'close', only: true, kind: 'ghost' }));
+    const n = this.on.node(w.id), d = this.sim.dev(w.id), r = n.role, os = ['phone', 'ipphone', 'firewall', 'wlc'].includes(r) ? r : (n.sim && n.sim.os) || 'linux', keep = w.el.contains(document.activeElement), bar = h('header', { class: 'wintop' }, w.app && !['ipphone', 'firewall', 'wlc'].includes(r) && btn(t('desk.back'), () => { w.app = null; this.draw(w); }, { ic: 'back', only: true, kind: 'ghost' }), h('b', {}, n.name), h('span', {}, w.app ? t('app2.' + w.app) : ''), btn(t('close'), () => this.close(w.id), { ic: 'close', only: true, kind: 'ghost' }));
     bar.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; const x = e.clientX - w.el.offsetLeft, y = e.clientY - w.el.offsetTop, mv = v => { w.el.style.left = Math.min(innerWidth - 80, Math.max(-200, v.clientX - x)) + 'px'; w.el.style.top = Math.min(innerHeight - 40, Math.max(0, v.clientY - y)) + 'px'; }; bar.setPointerCapture(e.pointerId); bar.addEventListener('pointermove', mv); bar.addEventListener('lostpointercapture', () => bar.removeEventListener('pointermove', mv), { once: true }); });
-    w.el.className = 'win ' + os; const status = this.status(d);
-    fill(w.el, bar, h('div', { class: 'winbody' + (w.app || ['ipphone', 'firewall'].includes(r) ? '' : ' home') }, r === 'firewall' ? firewall(this, w, n, d) : r === 'ipphone' ? this.phone(w, n, d) : w.app ? this.page(w, n) : APPS[r].map(a => h('button', { type: 'button', class: 'appicon', onclick: () => this.app(w, a) }, icon(IC[a], 34), h('span', {}, t('app2.' + a))))), status); if (keep && !w.el.contains(document.activeElement)) w.el.focus();
+    w.el.className = 'win ' + os + (WIN.includes(r) ? ' nav' : ''); const status = this.status(d);
+    fill(w.el, bar, h('div', { class: 'winbody' + (w.app || ['ipphone', 'firewall', 'wlc'].includes(r) ? '' : ' home') }, r === 'firewall' ? firewall(this, w, n, d) : r === 'wlc' ? controller(this, w, n, d) : r === 'ipphone' ? this.phone(w, n, d) : w.app ? this.page(w, n) : appsOf(n).map(a => h('button', { type: 'button', class: 'appicon', onclick: () => this.app(w, a) }, icon(IC[a], 34), h('span', {}, t('app2.' + a))))), status); if (keep && !w.el.contains(document.activeElement)) w.el.focus();
   }
-  page(w, n) { return { ip: () => addresses(this.sim, n, 'w'), wifi: () => wifi(this.sim, n, 'w'), svc: () => services(this.sim, n, 'w'), web: () => this.web(w), iot: () => this.iot(w) }[w.app](); }
+  page(w, n) { const d = this.sim.dev(w.id), own = Object.hasOwn(apps, w.app) && apps[w.app]; if (own) return own(this, w, n, d); return { ip: () => addresses(this.sim, n, 'w'), wifi: () => wifi(this.sim, n, 'w'), svc: () => services(this.sim, n, 'w'), web: () => this.web(w), iot: () => this.iot(w) }[w.app](); }
   go(w) { w.data.res = this.sim.browse(w.id, w.data.url); this.draw(w); }
   web(w) {
     const u = h('input', { id: 'u' + w.id, value: w.data.url, placeholder: 'http://192.168.1.5', spellcheck: 'false', autocapitalize: 'none', 'aria-label': t('desk.address') }), r = w.data.res;

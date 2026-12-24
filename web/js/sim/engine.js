@@ -60,15 +60,17 @@ const KINDS = {
   server:   { label: 'Server', prefix: 'Server', ports: [['FastEthernet0', 'eth']] },
   phone:    { label: 'Smartphone', prefix: 'Phone', ports: [['FastEthernet0', 'eth']] },
   iot:      { label: 'IoT device', prefix: 'Thing', ports: [['FastEthernet0', 'eth']] },
+  wlc:      { label: 'Wi-Fi controller', prefix: 'WLC', ports: [['FastEthernet0', 'eth']] },
   ipphone:  { label: 'IP phone', prefix: 'IPPhone', ports: [['FastEthernet0', 'eth'], ['PC', 'eth']] },
   hub:      { label: 'Hub', prefix: 'Hub', ports: range(8, i => ['Port' + i, 'eth']) },
 };
-const HOSTS = ['pc', 'laptop', 'server', 'phone', 'iot', 'ipphone'], isHost = d => HOSTS.includes(d.kind);
+const HOSTS = ['wlc', 'pc', 'laptop', 'server', 'phone', 'iot', 'ipphone'], isHost = d => HOSTS.includes(d.kind);
+const SERVE = { 53: 1, 67: 0, 69: 1, 514: 1, 1812: 1, 5246: 1 }; // UDP services a computer can offer
 const isSwitch = d => d.kind === 'switch' || d.kind === 'l3switch';
 const isIos = d => d.kind === 'router' || isSwitch(d);
-const short = n => n.replace('GigabitEthernet', 'Gi').replace('FastEthernet', 'Fa').replace('Ethernet', 'Et').replace('Serial', 'Se').replace('Loopback', 'Lo').replace('Vlan', 'Vl').replace('Port-channel', 'Po');
+const short = n => n.replace('TenGigabitEthernet', 'Te').replace('GigabitEthernet', 'Gi').replace('FastEthernet', 'Fa').replace('Ethernet', 'Et').replace('Serial', 'Se').replace('Loopback', 'Lo').replace('Vlan', 'Vl').replace('Port-channel', 'Po');
 const BCAST = 'ffff.ffff.ffff';
-const BW = i => i.kind === 'serial' ? 1544 : i.name.startsWith('Fast') ? 100000 : i.kind === 'loop' ? 8000000 : 1000000;
+const BW = i => i.kind === 'serial' ? 1544 : i.name.startsWith('Ten') ? 10000000 : i.name.startsWith('Fast') ? 100000 : i.kind === 'loop' ? 8000000 : 1000000;
 
 const newSw = () => ({ mode: 'dynamic auto', access: 1, native: 1, allowed: null, nonegotiate: false, voice: null, portfast: false, bpduguard: false, stpCost: null,
   ps: { on: false, max: 1, violation: 'shutdown', sticky: false, macs: [], count: 0 } });
@@ -78,13 +80,13 @@ const newConf = kind => ({
   lines: { con: {}, vty: {} }, banner: null, domain: null, domainLookup: true, rsa: 0, sshVersion: null, stp: { mode: 'pvst', prio: {}, off: {}, pfDefault: false, guardDefault: false },
   gateway: null, nameServers: [], cdp: true, lldp: false, passEnc: false, misc: [], cme: { on: false, src: null, maxE: 0, maxDn: 0, auto: [], dns: {}, phones: {} }, inspect: {},
 });
-const newRt = () => ({ mac: new Map(), arp: new Map(), nat: [], bind: new Map(), rib: [], stp: {}, ospf: {}, hsrp: {}, pend: new Map(), reg: new Map(), sess: new Map(), fwlog: [], log: [], bootAt: Date.now() });
+const newRt = () => ({ mac: new Map(), arp: new Map(), nat: [], bind: new Map(), rib: [], stp: {}, ospf: {}, hsrp: {}, pend: new Map(), reg: new Map(), sess: new Map(), snoop: new Map(), fwlog: [], log: [], bootAt: Date.now() });
 
 class Net {
   constructor() {
     this.devs = new Map(); this.links = []; this.notes = []; this.log = []; this.queue = [];
     this.now = 0; this.seq = 0; this.ids = 0; this.macs = 0; this.waiters = []; this.maxLog = 1500; this.storm = false;
-    this.onSyslog = null; this.onChange = null; this.sig = ''; this.batch = 0; this.flow = 0;
+    this.outbox = []; this.onSyslog = null; this.onChange = null; this.sig = ''; this.batch = 0; this.flow = 0;
   }
   /* ---------- topology ---------- */
   newMac() { const n = (++this.macs * 0x11 + 0x1000).toString(16).padStart(6, '0'); return '0050.' + (n.slice(0, 2) + '7a').slice(0, 4) + '.' + n.slice(2); }
@@ -104,7 +106,7 @@ class Net {
     const d = { id: 'd' + (++this.ids), seed, kind, name: name || this.freeName(kind), x, y, on, ifs: {}, c: newConf(kind), rt: newRt(), startup: null, tz: null };
     this.initIfs(d);
     if (isHost(d)) d.host = { gw: null, dns: null, mode: 'static', gw6: null,
-      svc: { http: kind === 'server', dns: false, dhcp: false, iot: false }, page: '<h1>' + d.name + '</h1>\n<p>It works. This page came over the simulated network.</p>', records: [], pools: [] };
+      svc: { http: kind === 'server', dns: false, dhcp: false, iot: false }, files: {}, logs: [], fw: { on: false, ping: true, ports: [] }, aaa: { key: '', users: [] }, mailsrv: { domain: '', users: [], box: [] }, wlc: kind === 'wlc' ? { wlans: [], radius: { ip: '', key: '' } } : null, page: '<h1>' + d.name + '</h1>\n<p>It works. This page came over the simulated network.</p>', records: [], pools: [] };
     this.devs.set(d.id, d); this.changed(); return d;
   }
   initIfs(d) {
@@ -133,14 +135,16 @@ class Net {
   }
   unlink(id, quiet) {
     const l = this.links.find(l => l.id === id); if (!l) return;
-    for (const e of [l.a, l.b]) { const d = this.get(e.dev); if (d && d.ifs[e.if]) d.ifs[e.if].link = null; }
+    for (const e of [l.a, l.b]) { const d = this.get(e.dev); if (d && d.ifs[e.if]) { d.ifs[e.if].link = null; d.ifs[e.if].air = undefined; } }
     this.links = this.links.filter(x => x !== l); if (!quiet) this.changed();
   }
   peer(i) { const l = i.link; if (!l) return null; const e = l.a.dev === i.dev && l.a.if === i.name ? l.b : l.a; const d = this.get(e.dev); return d ? { d, i: d.ifs[e.if] } : null; }
   power(d, on) { d.on = on; if (!on) d.rt = newRt(); this.changed(); }
   changed() { if (this.batch) return; this.recompute(); if (this.onChange) this.onChange(); }
   quietly(fn) { this.batch++; try { fn(); } finally { this.batch--; } this.changed(); }
-  syslog(d, msg) { if (!d.on) return; const t = new Date().toTimeString().slice(0, 8); d.rt.log.push('*' + t + ': ' + msg); if (d.rt.log.length > 200) d.rt.log.shift(); if (this.onSyslog && !this.batch) this.onSyslog(d, msg); }
+  syslog(d, msg) { if (!d.on) return; const t = new Date().toTimeString().slice(0, 8); d.rt.log.push('*' + t + ': ' + msg); if (d.rt.log.length > 200) d.rt.log.shift(); if (this.onSyslog && !this.batch) this.onSyslog(d, msg); if (isIos(d) && this.outbox.length < 100) for (const x of d.c.misc) { const m = /^logging (?:host )?(\d+\.\d+\.\d+\.\d+)$/.exec(x); if (m) this.outbox.push([d, m[1], msg]); } }
+  /** Log messages leave once the network has settled. Messages about sending messages are not sent, or it would never end. */
+  post() { if (this.posting) return; this.posting = true; const l = this.outbox.splice(0); for (const [d, ip, m] of l) if (this.devs.has(d.id) && d.on) this.udp(d, ip, 514, { syslog: m }); this.outbox.length = 0; this.posting = false; }
 
   /* ---------- control plane ---------- */
   recompute() {
@@ -238,7 +242,7 @@ class Net {
       const less = (a, b) => { for (let k = 0; k < a.length; k++) { if (a[k] < b[k]) return true; if (a[k] > b[k]) return false; } return false; };
       for (const s of info.values()) for (const o of s.ports) {
         o.own = s; const g = BW(this.phys(o.p)) >= 1000000, n = o.p.kind === 'po' ? o.p.members.length : 1;
-        o.cost = o.p.sw.stpCost || (g ? (n > 1 ? 3 : 4) : (n > 1 ? 12 : 19));
+        o.cost = o.p.sw.stpCost || (BW(this.phys(o.p)) >= 10000000 ? 2 : g ? (n > 1 ? 3 : 4) : (n > 1 ? 12 : 19));
         o.others = this.far(this.phys(o.p)).map(f => { const t = info.get(f.d); return t && t.ports.find(q => q.p === this.logical(f.i)); }).filter(Boolean);
       }
       for (const s of info.values()) for (const o of s.ports) o.others = [...new Set(o.others)];
@@ -445,7 +449,9 @@ class Net {
   }
   rx(d, i, f) {
     if (!d.on || !i.up) return; i.rx++;
-    if (d.kind === 'hub') { for (const o of Object.values(d.ifs)) if (o !== i) this.tx(d, o, f); return; }
+    if (d.kind === 'hub') { // "air" is the VLAN of a Wi-Fi client, null without one. Its frames get the tag on the cable; cables have no "air"
+      const v = i.air !== undefined ? i.air : f.vlan ?? null; for (const o of Object.values(d.ifs)) if (o !== i && (o.air === undefined || o.air === v)) this.tx(d, o, i.air === undefined && o.air === undefined ? f : { ...f, vlan: o.air === undefined ? v : null }); return;
+    }
     if (d.kind === 'ipphone') { // a phone is a small switch: one port to the wall, one to a PC
       const nic = d.ifs.FastEthernet0; if (i !== nic) return this.tx(d, nic, f); if (f.vlan === d.rt.vv) this.l3Rx(d, nic, { ...f, vlan: null }); if (f.vlan == null && f.dst !== nic.mac) this.tx(d, d.ifs.PC, f); return;
     }
@@ -468,11 +474,32 @@ class Net {
         return;
       }
     }
+    /* access list on the port itself, then the VLAN access map */
+    if (f.type === 'ipv4' && i.aclIn && !this.acl(d, i.aclIn, f.data)) return this.drop(d, `Access list ${i.aclIn} on port ${short(i.name)} denied ${f.data.src} to ${f.data.dst}`, f.data);
     d.rt.mac.set(v + '|' + f.src, p.name);
+    if (f.type === 'ipv4' && !this.vlanMap(d, v, f.data)) return;
+    if (d.c.x && !this.guarded(d, p, v, f)) return;
     const g = { ...f, vlan: null }, svi = d.ifs['Vlan' + v], l3 = svi && svi.up;
     const multi = f.dst === BCAST || /^(0100|3333)/.test(f.dst);
     if (l3 && (multi || f.dst === svi.mac || this.hsrpActive(d, svi).some(h => h.mac === f.dst))) { this.l3Rx(d, svi, g); if (!multi) return; }
     this.swOut(d, v, g, p, multi);
+  }
+  vlanMap(d, v, pkt) {
+    const x = d.c.x, name = x && Object.keys(x.filters).find(n => x.filters[n].includes(v)), map = name && x.maps[name]; if (!map || !map.length) return true;
+    for (const e of map) if (!e.match.length || e.match.some(a => d.c.acls[a] && this.acl(d, a, pkt))) { if (e.action === 'drop') this.drop(d, `VLAN access map ${name} dropped ${pkt.src} to ${pkt.dst} in VLAN ${v}`, pkt); return e.action !== 'drop'; }
+    this.drop(d, `VLAN access map ${name} has no entry for ${pkt.src} to ${pkt.dst}`, pkt); return false;
+  }
+  /* DHCP snooping lets server answers in on trusted ports only and notes who got which address; ARP inspection compares with those notes */
+  guarded(d, p, v, f) {
+    const x = d.c.x, u = f.type === 'ipv4' && f.data.proto === 'udp' && f.data.l4; if (x.snoop.on && x.snoop.vlans.includes(v) && u) {
+      if (u.sport === 67 && u.dport === 68) { if (!p.snoopTrust) { this.drop(d, `DHCP snooping dropped an answer from a DHCP server on untrusted port ${short(p.name)}`, f.data); return false; } const m = u.data; if (m.type === 'ACK') { const at = d.rt.mac.get(v + '|' + m.mac); if (at && !d.ifs[at].snoopTrust) d.rt.snoop.set(m.mac + '|' + v, { ip: m.ip, port: at }); } }
+    }
+    if (f.type === 'arp' && x.dai.includes(v) && !p.daiTrust && f.data.sip) { const b = d.rt.snoop.get(f.data.smac + '|' + v); if (!b || b.ip !== f.data.sip) { this.drop(d, `ARP inspection dropped ${f.data.sip} is at ${f.data.smac} on ${short(p.name)}: no DHCP lease matches`, null); return false; } }
+    return true;
+  }
+  acl6(d, name, p) {
+    const l = d.c.x && d.c.x.acl6[name]; if (!l || !l.some(r => !r.remark)) return true; const side = (s, ip) => s.any || inNet(ip, s.ip, s.len), port = (q, v) => !q || (q.op === 'eq' ? v === q.a : q.op === 'neq' ? v !== q.a : q.op === 'gt' ? v > q.a : q.op === 'lt' ? v < q.a : v >= q.a && v <= q.b);
+    for (const r of l) { if (r.remark || (r.proto !== 'ipv6' && r.proto !== p.proto) || !side(r.src, p.src) || !side(r.dst, p.dst) || (p.l4 && (!port(r.sport, p.l4.sport) || !port(r.dport, p.l4.dport))) || (r.icmp && r.icmp !== p.icmp.type)) continue; r.hits = (r.hits || 0) + 1; return r.action === 'permit'; } return false;
   }
   swOut(d, v, f, from, multi) {
     const known = !multi && d.rt.mac.get(v + '|' + f.dst);
@@ -550,6 +577,7 @@ class Net {
   ipIn(d, l, pkt) {
     const v4 = fam(pkt.dst) === 4, back = v4 && d.rt.sess.size > 0 && this.session(d, l.nat === 'outside' ? this.natIn(d, pkt) : pkt);
     if (isIos(d) && l.aclIn && v4 && !back && !this.checked(d, l, l.aclIn, pkt)) { this.drop(d, `Access list ${l.aclIn} inbound on ${short(l.name)} denied ${pkt.src} to ${pkt.dst}`, pkt); return this.icmpErr(d, l, pkt, 'prohibited'); }
+    if (isIos(d) && l.acl6In && !v4 && !this.acl6(d, l.acl6In, pkt)) { this.drop(d, `IPv6 access list ${l.acl6In} inbound on ${short(l.name)} denied ${pkt.src} to ${pkt.dst}`, pkt); return this.icmpErr(d, l, pkt, 'prohibited'); }
     if (l.nat === 'outside') pkt = this.natIn(d, pkt); if (l.insIn && v4 && !back) this.remember(d, l.insIn, pkt);
     if (this.isLocal(d, l, pkt.dst)) return this.localIn(d, l, pkt);
     const v6 = fam(pkt.dst) === 6;
@@ -563,6 +591,7 @@ class Net {
     if (l.nat === 'inside' && r.ifc.nat === 'outside') { q = this.natOut(d, r.ifc, q); if (!q) return this.drop(d, 'NAT pool is exhausted', pkt); }
     if (r.ifc.insOut && !v6 && !back) this.remember(d, r.ifc.insOut, pkt);
     if (r.ifc.aclOut && !v6 && !back && !this.checked(d, r.ifc, r.ifc.aclOut, q)) { this.drop(d, `Access list ${r.ifc.aclOut} outbound on ${short(r.ifc.name)} denied ${q.src} to ${q.dst}`, pkt); return this.icmpErr(d, l, pkt, 'prohibited'); }
+    if (r.ifc.acl6Out && v6 && !this.acl6(d, r.ifc.acl6Out, q)) { this.drop(d, `IPv6 access list ${r.ifc.acl6Out} outbound on ${short(r.ifc.name)} denied ${q.src} to ${q.dst}`, pkt); return this.icmpErr(d, l, pkt, 'prohibited'); }
     this.out(d, r.ifc, r.nh || q.dst, q, () => this.icmpErr(d, l, pkt, 'host-unreachable'));
   }
   /* ---------- stateful inspection: answers to an allowed connection pass without a rule ---------- */
@@ -632,6 +661,9 @@ class Net {
   }
   /* ---------- local delivery ---------- */
   localIn(d, l, p) {
+    const w = d.host && d.host.fw; if (w && w.on) { // the computer's own firewall: answers always pass
+      const port = p.l4 && p.l4.dport, stop = p.proto === 'icmp' ? p.icmp.type === 'echo' && !w.ping : p.proto === 'tcp' ? p.l4.flags === 'SYN' && !w.ports.includes(port) : p.proto === 'udp' && SERVE[port] && !w.ports.includes(port); if (stop) return this.drop(d, `The firewall on ${d.name} blocked ${p.proto === 'icmp' ? 'a ping' : `${p.proto.toUpperCase()} port ${port}`} from ${p.src}`, p);
+    }
     if (p.proto === 'icmp') {
       if (p.icmp.type === 'echo') { if (p.dst === '255.255.255.255') return; const rp = { src: p.dst, dst: p.src, proto: 'icmp', icmp: { type: 'echo-reply', id: p.icmp.id, seq: p.icmp.seq } }; if (l && l.ip && p.dst === bcast(l.ip, l.len) && l.len < 31) rp.src = l.ip; this.sendIp(d, rp); return; }
       return this.wake(d, l, p);
@@ -642,6 +674,7 @@ class Net {
         const rec = d.host.records.find(r => r.name.toLowerCase() === p.l4.data.q.toLowerCase());
         return this.sendIp(d, { src: p.dst, dst: p.src, proto: 'udp', l4: { sport: 53, dport: p.l4.sport, data: { dns: 'response', q: p.l4.data.q, a: rec ? rec.ip : null } } });
       }
+      if (d.host && this.service(d, l, p)) return;
       if (this.wake(d, l, p)) return;
       if (p.dst !== '255.255.255.255' && l && this.owns(d, l, p.dst)) this.icmpErr(d, l, p, 'port-unreachable');
       return;
@@ -653,10 +686,31 @@ class Net {
       this.wake(d, l, p);
     }
   }
+  /* one packet in, one packet out: TFTP, syslog, RADIUS and the Wi-Fi controller */
+  service(d, l, p) {
+    const h = d.host, m = p.l4.data || {}, port = p.l4.dport, back = data => { this.sendIp(d, { src: l && p.dst === bcast(l.ip || '0.0.0.0', l.len) ? l.ip : p.dst, dst: p.src, proto: 'udp', l4: { sport: port, dport: p.l4.sport, data } }); return true; };
+    if (port === 69 && h.svc.tftp && m.tftp) { if (m.tftp === 'put') { h.files[m.name] = String(m.text).slice(0, 100000); return back({ tftp: 'ok' }); } return back(Object.hasOwn(h.files, m.name) ? { tftp: 'ok', text: h.files[m.name] } : { tftp: 'missing' }); }
+    if (port === 514 && h.svc.syslog && m.syslog) { h.logs.push({ t: Date.now(), from: p.src, text: m.syslog }); if (h.logs.length > 300) h.logs.shift(); return true; }
+    if (port === 1812 && h.svc.aaa && m.radius) { const r = this.account(d, m); if (r) return back({ radius: r.ok ? 'accept' : 'reject', priv: r.priv }); this.drop(d, `${d.name} ignored a RADIUS request from ${p.src}: the shared key is different`, p); return true; }
+    if (port === 5246 && h.wlc && m.capwap) return back({ capwap: 'join', wlc: d.id }); return false;
+  }
+  account(d, q) { const a = d.host.aaa; if (q.key !== a.key) return null; const u = a.users.find(u => u.name === q.user && u.pass === q.pass); return u ? { ok: true, priv: u.priv } : { ok: false }; }
+  /* a mail server for one domain */
+  mail(d, q) {
+    const m = d.host.mailsrv, find = a => { const [n, dom] = String(a).toLowerCase().split('@'); return !dom || dom === m.domain.toLowerCase() ? m.users.find(u => u.name.toLowerCase() === n) : undefined; };
+    if (q.pop) { const u = m.users.find(u => u.name.toLowerCase() === String(q.pop.user).toLowerCase() && u.pass === q.pop.pass); return u ? { list: m.box.filter(x => x.box === u.name) } : { err: 'login' }; }
+    if (!q.mail) return { ok: true }; const u = find(q.mail.to), dom = String(q.mail.to).split('@')[1]; if (!u) return dom && dom.toLowerCase() !== m.domain.toLowerCase() && !q.relayed ? { relay: dom } : { err: 'nouser' };
+    m.box.push({ box: u.name, from: q.mail.from, to: q.mail.to, subj: q.mail.subj, text: q.mail.text, t: Date.now() }); if (m.box.length > 100) m.box.shift(); return { ok: true };
+  }
+  /** Sends one UDP message and waits for the answer */
+  udp(d, dst, port, data) {
+    this.flow++; const sport = 49152 + (++this.seq % 16000); let state = 'timeout', got = null; const w = { d, match: p => (p.proto === 'udp' && p.l4.dport === sport) || (p.proto === 'icmp' && p.icmp.orig && p.icmp.orig.id === sport), fn: p => { if (p.proto === 'icmp') state = p.icmp.type === 'port-unreachable' ? 'refused' : 'unreachable'; else { state = 'open'; got = p.l4.data; } } };
+    this.waiters.push(w); if (!this.sendIp(d, { src: null, dst, proto: 'udp', l4: { sport, dport: port, data } })) state = 'unreachable'; this.run(); this.waiters.splice(this.waiters.indexOf(w), 1); return { state, data: got };
+  }
   wake(d, l, p) { const w = this.waiters.find(w => w.d === d && w.match(p)); if (w) w.fn(p, l); return !!w; }
   listens(d, p) {
     const port = p.l4.dport;
-    if (d.host) return (d.host.svc.http && (port === 80 || port === 443)) || (d.host.svc.iot && port === 1883);
+    if (d.host) return (d.host.svc.http && (port === 80 || port === 443)) || (d.host.svc.iot && port === 1883) || (d.host.svc.mail && (port === 25 || port === 110)) || (d.host.svc.aaa && port === 49);
     if (port === 2000) return d.c.cme.on && d.c.cme.src === p.dst;
     const v = d.c.lines.vty; if (port !== 22 && port !== 23) return false;
     if (v.accessClass && !this.acl(d, v.accessClass, p, true)) return false;
@@ -669,7 +723,7 @@ class Net {
     let e = Object.values(c.phones).find(e => e.mac === q.mac); if (!e) { const n = Array.from({ length: c.maxE }, (_, i) => i + 1).find(i => !c.phones[i]), taken = Object.values(c.phones).map(e => e.dn), dn = c.auto.flatMap(([a, b]) => range(b - a + 1, i => a + i)).find(i => c.dns[i] && !taken.includes(i)); if (!n || !dn) return { number: null }; e = c.phones[n] = { mac: q.mac, dn, type: '7960' }; }
     const number = e.dn && c.dns[e.dn] || null; for (const [k, r] of reg) if (r.dev === q.dev && k !== number) reg.delete(k); if (number) { if (!reg.has(number)) this.syslog(d, `%IPPHONE-6-REGISTER: ephone IP:${p.src} Socket:1 DeviceType:Phone has registered.`); reg.set(number, { dev: q.dev, ip: p.src, mac: q.mac }); } return { number };
   }
-  serve(d, p) { const q = p.l4.data.req; if (p.l4.dport === 2000) return this.callManager(d, p, q); if (p.l4.dport === 1883) return { ok: true }; return d.host ? { status: 200, body: d.host.page } : { ok: true }; }
+  serve(d, p) { const q = p.l4.data.req; if (p.l4.dport === 2000) return this.callManager(d, p, q); if (p.l4.dport === 1883) return { ok: true }; if (d.host && [25, 110].includes(p.l4.dport)) return this.mail(d, q); if (d.host && p.l4.dport === 49) return this.account(d, q) || { err: 'key' }; return d.host ? { status: 200, body: d.host.page } : { ok: true }; }
 
   /* ---------- DHCP ---------- */
   dhcpServer(d, l, p) {
@@ -747,8 +801,9 @@ function describe(f) {
   else {
     const l = p.l4, x = l.data || {};
     if (x.op) { proto = 'DHCP'; info = x.type[0] + x.type.slice(1).toLowerCase() + (x.ip ? ` ${x.ip}` : '') + (x.giaddr ? ` via relay ${x.giaddr}` : ''); }
+    else if (x.tftp || x.syslog || x.radius || x.capwap) { proto = x.tftp ? 'TFTP' : x.syslog ? 'SYSLOG' : x.radius ? 'RADIUS' : 'CAPWAP'; info = x.tftp ? `${x.tftp} ${x.name || ''}` : x.syslog || x.radius || x.capwap; }
     else if (x.dns) { proto = 'DNS'; info = x.dns === 'query' ? `Query A ${x.q}` : `Response ${x.q} is ${x.a || 'not found'}`; }
-    else { if (x.req || x.res) proto = { 80: 'HTTP', 443: 'HTTPS', 22: 'SSH', 23: 'Telnet', 2000: 'SCCP', 1883: 'IoT' }[x.req ? l.dport : l.sport] || proto; info = `${l.sport} > ${l.dport} [${l.flags || ''}]` + (typeof x.req === 'string' ? ' ' + x.req : x.res && x.res.status ? ' 200 OK' : ''); }
+    else { if (x.req || x.res) proto = { 80: 'HTTP', 443: 'HTTPS', 22: 'SSH', 23: 'Telnet', 2000: 'SCCP', 1883: 'IoT', 25: 'SMTP', 110: 'POP3', 49: 'TACACS+' }[x.req ? l.dport : l.sport] || proto; info = `${l.sport} > ${l.dport} [${l.flags || ''}]` + (typeof x.req === 'string' ? ' ' + x.req : x.res && x.res.status ? ' 200 OK' : ''); }
   }
   return { proto, src: p.src, dst: p.dst, info };
 }
