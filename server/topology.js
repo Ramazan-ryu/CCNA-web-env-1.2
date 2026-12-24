@@ -19,8 +19,9 @@ export function clean(t) {
   if (!t || typeof t !== 'object' || !Array.isArray(t.nodes) || !Array.isArray(t.links)) throw new AppError('TOPOLOGY_INVALID', 422);
   if (t.nodes.length > 500 || t.links.length > 3000 || (t.labels || []).length > 500 || (t.nets || []).length > 300) throw new AppError('TOPOLOGY_TOO_BIG', 422);
   const ids = new Set(), take = v => { const k = key(v); if (!k || ids.has(k)) throw new AppError('TOPOLOGY_INVALID', 422, {}, 'duplicate or bad id'); ids.add(k); return k; };
+  const like = { laptop: 'pc', phone: 'pc', iot: 'pc', ipphone: 'pc', ap: 'switch' }; // devices only the simulator knows
   const nodes = t.nodes.map(o => ({
-    id: take(o.id), name: s(o.name, 40) || 'Node', role: ROLES.includes(o.role) ? o.role : 'router', x: n(o.x, -20000, 20000, 0), y: n(o.y, -20000, 20000, 0),
+    id: take(o.id), name: s(o.name, 40) || 'Node', role: ROLES.includes(o.role) ? o.role : like[o.role] || 'router', x: n(o.x, -20000, 20000, 0), y: n(o.y, -20000, 20000, 0),
     template: s(o.template, 80), type: s(o.type, 20), image: s(o.image, 200), icon: s(o.icon, 80), ram: n(o.ram, 1, 1048576), cpu: n(o.cpu, 1, 128), ethernet: n(o.ethernet, 0, 128), serial: n(o.serial, 0, 16), nvram: n(o.nvram, 0, 65536),
     idlepc: s(o.idlepc, 20), delay: n(o.delay, 0, 3600, 0), console: s(o.console, 20), config: s(o.config, 200000),
     extra: Object.fromEntries(Object.entries(o.extra || {}).filter(([k]) => /^[\w-]{1,40}$/.test(k) && k !== '__proto__').slice(0, 40).map(([k, v]) => [k, s(v, 500)])),
@@ -28,7 +29,7 @@ export function clean(t) {
   const nets = (t.nets || []).map(o => ({ id: take(o.id), name: s(o.name, 40) || 'Net', type: s(o.type, 40) || 'bridge', x: n(o.x, -20000, 20000, 0), y: n(o.y, -20000, 20000, 0) }));
   const nodeIds = new Set(nodes.map(o => o.id)), netIds = new Set(nets.map(o => o.id));
   const end = e => { if (e && e.net !== undefined) { if (!netIds.has(e.net)) throw new AppError('TOPOLOGY_INVALID', 422, {}, 'link to unknown network'); return { net: e.net }; } if (!e || !nodeIds.has(e.node)) throw new AppError('TOPOLOGY_INVALID', 422, {}, 'link to unknown node'); return { node: e.node, port: n(e.port, 0, 100000, 0) }; };
-  const links = t.links.map(o => ({ id: take(o.id), kind: o.kind === 'serial' ? 'serial' : 'ethernet', a: end(o.a), b: end(o.b) }));
+  const links = t.links.filter(o => o && o.kind !== 'console').map(o => ({ id: take(o.id), kind: o.kind === 'serial' ? 'serial' : 'ethernet', a: end(o.a), b: end(o.b) }));
   const labels = (t.labels || []).map(o => ({ id: take(o.id), text: s(o.text, 300) || '', x: n(o.x, -20000, 20000, 0), y: n(o.y, -20000, 20000, 0) }));
   return { nodes, nets, links, labels };
 }

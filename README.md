@@ -19,11 +19,18 @@ The full app never simulates: a node is shown as running only when EVE-NG says s
 2. Double-click **PC1** and type `ping 192.168.2.10`.
 3. Double-click **R1** and type `enable`, then `show ip interface brief`. Press `?` for help and Tab to complete a word.
 
-To build your own, add devices from the left, connect them with **Cable**, then type commands or fill in the address panel. PCs and servers can be Linux or Windows.
+To build your own, add devices from the left, connect them with **Cable**, then type commands or use the windows. Double-click opens a device: routers and switches show their command line, computers and phones their screen.
 
-**Simulated:** VLANs, trunks, spanning tree, EtherChannel, port security, static routes, OSPF, HSRP, DHCP, NAT, access lists, SSH and Telnet between devices, IPv6 addresses and static routes, DNS and web servers. **More > Packet list** shows where a packet was dropped and why.
+- **Computers** (Linux or Windows): desktop with network settings, terminal, browser, services and a console app. In the terminal, `nmtui`, `nmcli`, `ip`, `ipconfig` and `netsh` change the same settings.
+- **Cables:** copper straight-through and cross-over, fiber optic (gigabit ports), serial and console. Automatic picks the right copper cable.
+- **More ports:** the panel adds network cards to computers and servers, Ethernet ports to routers and switches, and serial modules to routers. A Linux server with two cards routes after `sysctl -w net.ipv4.ip_forward=1`.
+- **Wi-Fi:** add an access point, then choose its network on a laptop, smartphone or IoT device.
+- **IP phones:** the router needs DHCP with `option 150` and `telephony-service`; the phone's panel shows the commands. A PC can be connected behind the phone, with a voice VLAN on the switch.
+- **IoT:** turn on the IoT service on a server, enter its address on each device, then open **My devices** on a computer or smartphone.
 
-**Not simulated:** EIGRP, BGP, OSPFv3, wireless, VPN, IPv6 access lists, and anything on Linux or Windows other than network commands. A firewall works as a router with access lists and NAT. The simulator is original code and contains no Cisco software.
+**Simulated:** VLANs, trunks, spanning tree, EtherChannel, port security, static routes, OSPF, HSRP, DHCP, NAT, access lists, SSH and Telnet between devices, IPv6 addresses and static routes, DNS and web servers, IP telephony with calls, Wi-Fi with a password, and IoT devices. **More > Packet list** shows where a packet was dropped and why.
+
+**Not simulated:** EIGRP, BGP, OSPFv3, VPN, IPv6 access lists, wireless controllers and radio range, IoT rules, real sound in calls, and anything on Linux or Windows other than network commands and the listed apps. A firewall works as a router with access lists and NAT. The simulator is original code and contains no Cisco software.
 
 ## Import and export
 
@@ -42,7 +49,7 @@ Cisco encrypts `.pkt` and does not publish the format, so this app does not touc
 - **From Packet Tracer:** choose **Import lab** and pick the `.pkt`. The page shows the steps: open it in Packet Tracer, **Extensions > Builder Code Editor > Export > Copy**, paste the code here. The code is read, never run.
 - **To Packet Tracer:** choose **Export > Cisco Packet Tracer (.pkt)**, copy the code, then in Packet Tracer **Builder Code Editor > Paste > Run** and **File > Save As**.
 
-Wireless, IoT and other devices this simulator does not know are listed as not imported. DNS and DHCP services on a server have to be set by hand in Packet Tracer. The generated code was checked against the extension's source and documentation, not yet in Packet Tracer itself.
+Devices this simulator does not know are listed as not imported. Wi-Fi settings, extra network cards, fiber modules, and DNS and DHCP services on a server have to be set by hand in Packet Tracer; the export lists them. The generated code was checked against the extension's source and documentation, not yet in Packet Tracer itself.
 
 Exported files contain no device images; install those in the target program.
 
@@ -81,6 +88,7 @@ For other people to reach it, use HTTPS: see [deployment](docs/DEPLOYMENT.md).
 - One EVE-NG server. The adapter and the database already carry a server id for more.
 - Telnet consoles only. VNC and RDP nodes start normally, but the app says it cannot show their console.
 - EVE-NG Community runs one lab at a time through this app, because its console ports repeat between labs of one account.
+- For EVE-NG, GNS3 and CML, laptops, smartphones and IoT devices are exported as computers, access points and IP phones as bridges, and serial cables between routers as Ethernet.
 - What an imported file holds but this app cannot show, such as pictures, is listed after the import.
 - GNS3 exports carry the drawing and PC addresses, but not router configurations, because their routers need an image first.
 - Developed against EVE-NG's documentation, the open-source UNetLab code and a test double. On a real **EVE-NG 6.2.0-4 Community** server (24 December 2026) the sign-in check, network types, device types and node list were read and match. **Creating labs, starting nodes and consoles have not been run there yet**: use the [acceptance list](docs/DEPLOYMENT.md#first-check-on-your-server).

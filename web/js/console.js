@@ -9,7 +9,7 @@ function terminal(o) { o.term = new Terminal({ fontFamily: 'ui-monospace, "Casca
 /** Terminal of a simulated device (public site only) */
 class SimSession {
   constructor(sim, node, onState, gone) { Object.assign(this, { sim, node, onState, gone, state: 'open', error: null }); terminal(this); this.term.onData(d => { if (this.sh) this.sh.input(d); }); this.retry(); }
-  retry() { this.halt(); this.term.reset(); if (!this.sim.dev(this.node.id).on) { this.state = 'closed'; return this.onState(); } this.state = 'open'; this.sh = this.sim.shell(this.node.id, (this.node.sim || {}).os || 'linux', s => this.term.write(s), () => { this.sh = null; if (!this.sim.dev(this.node.id)) return this.gone(this); this.state = 'closed'; this.onState(); }); this.onState(); }
+  retry() { this.halt(); this.term.reset(); this.term.write('\x1b[?25h'); if (!this.sim.dev(this.node.id).on) { this.state = 'closed'; return this.onState(); } this.state = 'open'; this.sh = this.sim.shell(this.node.id, (this.node.sim || {}).os || 'linux', s => this.term.write(s), () => { this.sh = null; if (!this.sim.dev(this.node.id)) return this.gone(this); this.state = 'closed'; this.onState(); }, () => [this.term.cols, this.term.rows]); this.onState(); }
   halt() { if (this.sh) this.sim.shells.delete(this.sh); this.sh = null; }
   close() { this.halt(); this.term.dispose(); }
 }

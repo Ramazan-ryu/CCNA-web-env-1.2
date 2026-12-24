@@ -1,22 +1,41 @@
 /** Keeps the simulated network equal to the drawing, and gives every device a terminal. */
-import { Net, IP, KINDS, isHost, describe, short } from './engine.js';
+import { Net, IP, KINDS, isHost, isIos, describe, short } from './engine.js';
 import { Session, running, load, reload, ifName } from './ios.js';
 import { HostShell } from './host.js';
 export { IP };
-export const HOST = role => role === 'pc' || role === 'server';
-const KIND = { router: 'router', firewall: 'router', switch: 'switch', server: 'server', pc: 'pc' }, NIC = 'FastEthernet0';
+export const HOST = role => ['pc', 'laptop', 'server', 'phone', 'iot', 'ipphone'].includes(role), AIR = role => ['laptop', 'phone', 'iot'].includes(role), IOS = role => ['router', 'switch', 'firewall'].includes(role), PCS = role => ['pc', 'laptop', 'server'].includes(role);
+export const THINGS = ['lamp', 'fan', 'door', 'siren', 'motion', 'temp'];
+const KIND = { router: 'router', firewall: 'router', ap: 'hub', switch: 'switch' }, NIC = 'FastEthernet0';
 /** The ports a drawn device has here: { id, kind, name }. Ids are the ones the drawing uses, so labs from EVE-NG, GNS3 and CML keep their cabling. */
 export function simPorts(n, links = []) {
   const out = [], add = (id, name, kind = 'ethernet') => out.push({ id, kind, name }), count = Math.max(4, Math.min(32, n.ethernet || 4));
-  if (HOST(n.role)) add(0, n.sim && n.sim.os === 'windows' ? 'Ethernet0' : 'eth0');
+  if (n.role === 'phone') return out; if (n.role === 'ap') { add(0, 'Port0'); return out; } if (n.role === 'ipphone') { add(0, 'Switch'); add(1, 'PC'); return out; }
+  if (HOST(n.role)) { const more = PCS(n.role) ? Math.max(((n.sim || {}).nics || []).length, ...links.flatMap(l => [l.a, l.b].filter(e => e.node === n.id && l.kind === 'ethernet').map(e => e.port))) : 0; for (let i = 0; i <= Math.min(7, more); i++) add(i, (n.sim && n.sim.os === 'windows' ? 'Ethernet' : 'eth') + i); }
   else if (n.type === 'iol') { const e = n.ethernet ?? 1; for (let g = 0; g < e + (n.serial || 0); g++) for (let p = 0; p < 4; p++) add(g + p * 16, `${g < e ? 'Ethernet' : 'Serial'}${g}/${p}`, g < e ? 'ethernet' : 'serial'); }
   else if (n.type === 'dynamips') { add(0, 'FastEthernet0/0'); add(1, 'FastEthernet0/1'); }
-  else if (n.role === 'switch') { if (!n.type) KINDS.switch.ports.forEach(([p], i) => add(i, p)); else for (let i = 0; i < count; i++) add(i, `GigabitEthernet${i >> 2}/${i & 3}`); }
-  else for (let i = 0; i < count; i++) add(i, 'GigabitEthernet0/' + i);
+  else if (n.role === 'switch') { if (!n.type) { KINDS.switch.ports.forEach(([p], i) => add(i, p)); for (let i = 26; i < Math.min(52, n.ethernet || 0); i++) add(i, 'GigabitEthernet0/' + (i - 23)); } else for (let i = 0; i < count; i++) add(i, `GigabitEthernet${i >> 2}/${i & 3}`); }
+  else { for (let i = 0; i < count; i++) add(i, 'GigabitEthernet0/' + i); if (!n.type) for (let i = 0; i < Math.min(8, n.serial || 2); i++) add(i, `Serial0/${i >> 1}/${i & 1}`, 'serial'); }
   const own = (n.sim && n.sim.ports) || configPorts(n.config); if (!HOST(n.role) && !n.type && own.length && ((n.sim && n.sim.model) || own.some(p => !out.some(o => o.name === p)))) { out.length = 0; let i = 0; for (const p of own) if (!/^Serial/.test(p)) add(i++, p); for (const p of own) if (/^Serial/.test(p)) add(i++, p, 'serial'); }
-  for (const l of links) for (const e of [l.a, l.b]) if (e.node === n.id && !out.some(p => p.id === e.port && p.kind === l.kind)) add(e.port, HOST(n.role) ? 'eth' + e.port : l.kind === 'serial' ? `Serial${e.port >> 4}/${e.port % 16}` : n.type === 'dynamips' ? `FastEthernet${e.port >> 4}/${e.port % 16}` : `GigabitEthernet${n.role === 'switch' ? 1 : 0}/${e.port}`, l.kind);
+  for (const l of links) if (l.kind !== 'console') for (const e of [l.a, l.b]) if (e.node === n.id && !out.some(p => p.id === e.port && p.kind === l.kind)) add(e.port, HOST(n.role) ? 'eth' + e.port : l.kind === 'serial' ? `Serial${e.port >> 4}/${e.port % 16}` : n.type === 'dynamips' ? `FastEthernet${e.port >> 4}/${e.port % 16}` : `GigabitEthernet${n.role === 'switch' ? 1 : 0}/${e.port}`, l.kind);
   return out;
 }
+/** Devices with Wi-Fi and no cable join the access point that has their network name and password: [device, access point] */
+export function airLinks(T) { const wired = new Set(T.links.filter(l => l.kind !== 'console').flatMap(l => [l.a.node, l.b.node])), aps = T.nodes.filter(n => n.role === 'ap' && n.sim && n.sim.ssid); return T.nodes.filter(n => AIR(n.role) && !wired.has(n.id) && n.sim && n.sim.wifi && n.sim.wifi.ssid).map(n => [n, aps.find(a => a.sim.ssid === n.sim.wifi.ssid && (a.sim.key || '') === (n.sim.wifi.key || ''))]).filter(x => x[1]).map(([n, a]) => [n.id, a.id]); }
+/** One more port. Changes the drawn device; returns false when it is full. */
+export function addPort(n, kind, links) {
+  if (PCS(n.role)) { const c = simPorts(n, links).length; if (c > 7) return false; n.sim = { ...(n.sim || {}), nics: Array.from({ length: c }, (_, i) => ((n.sim || {}).nics || [])[i] || { ip: null, len: 0, dhcp: false, off: false }) }; return true; }
+  if (!IOS(n.role) || n.type) return false; const p = simPorts(n, links), eth = p.filter(x => x.kind === 'ethernet').length, ser = p.length - eth; if (n.sim && n.sim.ports) { const has = new Set(p.map(x => x.name)); let k = 0; const name = () => kind === 'serial' ? `Serial0/${k >> 1}/${k & 1}` : 'GigabitEthernet0/' + k; while (has.has(name())) k++; if (k > 47) return false; n.sim = { ...n.sim, ports: [...n.sim.ports, name()] }; return true; }
+  if (kind === 'serial') { if (n.role === 'switch' || ser > 7) return false; n.serial = ser + 2; } else { if (eth >= (n.role === 'switch' ? 52 : 32)) return false; n.ethernet = eth + 1; } return true;
+}
+/** Takes the last port away again, if it is an added one and has no cable */
+export function dropPort(n, kind, links) {
+  const p = simPorts(n, links).filter(x => x.kind === kind), last = p.at(-1), base = PCS(n.role) ? 1 : kind === 'serial' ? 2 : n.role === 'switch' ? 26 : 4; if (!last || p.length <= base || links.some(l => l.kind === kind && [l.a, l.b].some(e => e.node === n.id && e.port === last.id))) return false;
+  if (PCS(n.role)) { n.sim = { ...n.sim, nics: n.sim.nics.slice(0, -1) }; return true; } if (n.sim && n.sim.ports) return false; const gone = p.slice(kind === 'serial' ? -2 : -1).map(x => x.name); if (kind === 'serial') n.serial = p.length - 2; else n.ethernet = p.length - 1;
+  const cut = c => typeof c === 'string' ? c.split(/^!$/m).filter(b => !gone.some(g => new RegExp(`^\\s*interface ${g}(\\.\\d+)?\\s*$`, 'm').test(b))).join('!') : c; n.config = cut(n.config); if (n.sim) n.sim = { ...n.sim, startup: cut(n.sim.startup) }; return true;
+}
+/** Copper: like devices need a cross-over cable, unless one end finds out by itself (Auto-MDIX on switches and gigabit ports). */
+export const copper = (a, b) => { const g = r => ['switch', 'ap', 'net'].includes(r); return a !== 'ipphone' && b !== 'ipphone' && g(a) === g(b) ? 'cross' : 'straight'; };
+export const cableOk = (l, a, b) => l.kind !== 'ethernet' || !['straight', 'cross'].includes(l.cable) || l.cable === copper(a, b) || [a, b].some(r => !HOST(r) || r === 'ipphone');
 /** Physical ports named in a configuration, so that a lab from a program with other port names keeps them */
 function configPorts(c) {
   const out = new Set(); for (const m of String(c || '').matchAll(/^\s*int\w* +(?:range +)?([a-z]+ *\d.*)$/gmi)) for (const p of m[1].split(',')) { const q = /^\s*([a-z]+ *(?:\d+\/)+)(\d+)(?:\.\d+)?\s*(?:- *(?:[a-z]+ *(?:\d+\/)+)?(\d+))?\s*$/i.exec(p); if (q) for (let i = +q[2]; i <= Math.min(+(q[3] || q[2]), +q[2] + 63); i++) { const f = ifName(q[1].replace(/\s/g, '') + i); if (f && /^(Gig|Fast|Eth|Ser)/.test(f)) out.add(f); } }
@@ -30,49 +49,77 @@ export function hostScript(text) {
 }
 
 export class Sim {
-  constructor(onConfig, onState) { Object.assign(this, { net: new Net(), map: new Map(), links: new Map(), onConfig, onState, shells: new Set(), warned: new Map(), snap: new Map() }); this.net.onSyslog = (d, m) => { for (const s of this.shells) if (s.top.d === d && !s.top.remote && !d.host) s.notice(m); }; }
+  constructor(onConfig, onState) { Object.assign(this, { net: new Net(), map: new Map(), links: new Map(), onConfig, onState, shells: new Set(), warned: new Map(), snap: new Map(), air: new Map(), calls: new Map(), onGui: () => {} }); this.net.onSyslog = (d, m) => { for (const s of this.shells) if (s.top.d === d && !s.top.remote && !d.host) s.notice(m); }; }
   dev(id) { const m = this.map.get(id); return m && m.d; }
   sync(T) {
     const fresh = []; this.net.quietly(() => {
       const ids = new Set([...T.nodes, ...T.nets].map(o => o.id)); for (const [id, m] of this.map) if (!ids.has(id) || m.role !== (T.nodes.find(n => n.id === id) || { role: 'net' }).role) { this.net.remove(m.d.id); this.map.delete(id); for (const [k, l] of this.links) if (l.a === id || l.b === id) this.links.delete(k); for (const s of [...this.shells]) if (s.home === id) s.end(); }
-      for (const n of T.nodes) { let m = this.map.get(n.id); if (!m) { const d = this.net.add(KIND[n.role], n.name); m = { d, role: n.role }; this.map.set(n.id, m); fresh.push([n, m]); } m.d.name = n.name; if (isHost(m.d)) continue; const want = simPorts(n, T.links); if (fresh.length && fresh.at(-1)[1] === m) for (const i of Object.values(m.d.ifs)) if (i.kind === 'eth' && !want.some(p => p.name === i.name)) delete m.d.ifs[i.name];
+      const role = e => e.net !== undefined ? 'net' : T.nodes.find(n => n.id === e.node).role, joined = new Set(), sig = l => JSON.stringify([l.a, l.b, cableOk(l, role(l.a), role(l.b))]), live = new Map(T.links.map(l => [l.id, l])); for (const [k, v] of this.links) if (!live.has(k) || v.sig !== sig(live.get(k))) { this.net.unlink(v.l.id, true); this.links.delete(k); }
+      for (const n of T.nodes) { let m = this.map.get(n.id); if (!m) { const d = this.net.add(KIND[n.role] || n.role, n.name, 0, 0, true, n.id); if (d.host) d.host.page0 = d.host.page; m = { d, role: n.role }; this.map.set(n.id, m); fresh.push([n, m]); } m.d.name = n.name; if (PCS(n.role)) { const c = simPorts(n, T.links).length; for (let i = 1; i < 8; i++) { const k = 'FastEthernet' + i, x = m.d.ifs[k]; if (i < c && !x) this.net.makeIf(m.d, k, 'eth'); else if (i >= c && x && !x.link) delete m.d.ifs[k]; } } if (!isIos(m.d)) continue; const want = simPorts(n, T.links); for (const i of Object.values(m.d.ifs)) if ((i.kind === 'eth' || i.kind === 'serial') && !i.link && !want.some(p => p.name === i.name)) delete m.d.ifs[i.name];
         for (const p of want) if (!m.d.ifs[p.name]) { const i = this.net.makeIf(m.d, p.name, p.kind === 'serial' ? 'serial' : 'eth'); if (m.d.kind === 'switch') i.l2 = p.kind !== 'serial'; else i.shutdown = true; } }
       for (const o of T.nets) if (!this.map.has(o.id)) this.map.set(o.id, { d: this.net.add('hub', o.name), role: 'net' });
-      const sig = l => JSON.stringify([l.a, l.b]), live = new Map(T.links.map(l => [l.id, l])); for (const [k, v] of this.links) if (!live.has(k) || v.sig !== sig(live.get(k))) { this.net.unlink(v.l.id, true); this.links.delete(k); }
-      for (const l of T.links) { if (this.links.has(l.id)) continue; const end = e => { const id = e.node ?? e.net, d = this.dev(id); if (!d) return null; if (e.net !== undefined) { let i = Object.values(d.ifs).find(i => !i.link); if (!i) i = this.net.makeIf(d, 'Port' + Object.keys(d.ifs).length, 'eth'); return [d, i.name]; } const n = T.nodes.find(n => n.id === id), p = HOST(n.role) ? NIC : (simPorts(n, T.links).find(p => p.id === e.port && p.kind === l.kind) || {}).name; return p && d.ifs[p] && !d.ifs[p].link ? [d, p] : null; }, a = end(l.a), b = end(l.b); if (a && b && a[0] !== b[0]) this.links.set(l.id, { l: this.net.link(...a, ...b), sig: sig(l), a: l.a.node ?? l.a.net, b: l.b.node ?? l.b.net }); }
-      for (const [n, m] of fresh) this.boot(n, m);
+      const air = new Map(airLinks(T)); for (const [k, v] of this.air) if (air.get(k) !== v.ap || !this.map.has(k) || !this.map.has(v.ap)) { this.net.unlink(v.l.id, true); this.air.delete(k); }
+      const free = d => { const i = Object.values(d.ifs).find(i => !i.link) || this.net.makeIf(d, 'Port' + Object.keys(d.ifs).length, 'eth'); return [d, i.name]; };
+      for (const l of T.links) { if (this.links.has(l.id) || l.kind === 'console' || !cableOk(l, role(l.a), role(l.b))) continue; const end = e => { const id = e.node ?? e.net, d = this.dev(id); if (!d) return null; if (d.kind === 'hub') return free(d); const n = T.nodes.find(n => n.id === id), p = HOST(n.role) ? n.role === 'ipphone' && e.port === 1 ? 'PC' : 'FastEthernet' + (PCS(n.role) ? e.port : 0) : (simPorts(n, T.links).find(p => p.id === e.port && p.kind === l.kind) || {}).name; return p && d.ifs[p] && !d.ifs[p].link ? [d, p] : null; }, a = end(l.a), b = end(l.b); if (a && b && a[0] !== b[0]) for (const e of [l.a, l.b]) joined.add(e.node); if (a && b && a[0] !== b[0]) this.links.set(l.id, { l: this.net.link(...a, ...b), sig: sig(l), a: l.a.node ?? l.a.net, b: l.b.node ?? l.b.net }); }
+      for (const [k, ap] of air) if (!this.air.has(k)) { const d = this.dev(k); if (d.ifs[NIC].link) continue; this.air.set(k, { ap, l: this.net.link(d, NIC, ...free(this.dev(ap))) }); joined.add(k); }
+      for (const [n, m] of fresh) this.boot(n, m); this.joined = joined;
     });
-    for (const [n, m] of fresh) if (isHost(m.d) && m.d.host.mode === 'dhcp') this.net.dhcp(m.d, m.d.ifs[NIC]); else if (!isHost(m.d)) for (const i of Object.values(m.d.ifs)) if (i.dhcp && i.up) this.net.dhcp(m.d, i);
-    for (const [n] of fresh) this.snap.set(n.id, JSON.stringify(this.state(n))); this.onState();
+    for (const id of this.joined) { const d = this.dev(id); if (d && isHost(d) && !fresh.some(f => f[0].id === id)) for (const i of Object.values(d.ifs)) if (i.up && (i.name === NIC ? d.host.mode === 'dhcp' : i.dhcp) && (!i.ip || i.ip.startsWith('169.254.'))) this.net.dhcp(d, i); }
+    for (const [, m] of fresh) if (isHost(m.d)) { for (const i of Object.values(m.d.ifs)) if (i.name === NIC ? m.d.host.mode === 'dhcp' : i.dhcp) this.net.dhcp(m.d, i); } else if (isIos(m.d)) for (const i of Object.values(m.d.ifs)) if (i.dhcp && i.up) this.net.dhcp(m.d, i);
+    for (const [n] of fresh) this.snap.set(n.id, JSON.stringify(this.state(n))); this.settle(); this.onState();
   }
   boot(n, m) {
-    const d = m.d, s = n.sim || (isHost(m.d) && n.config ? hostScript(n.config) : {}); if (!isHost(d)) { d.startup = s.startup === null ? null : typeof s.startup === 'string' ? s.startup : n.config || null; const bad = n.config ? load(this.net, d, n.config) : []; if (bad.length) this.warned.set(n.id, bad); else this.warned.delete(n.id); return; }
-    const h = d.host, i = d.ifs[NIC]; h.mode = s.mode === 'dhcp' ? 'dhcp' : 'static'; if (h.mode === 'static' && IP.isV4(s.ip) && s.len > 0 && s.len <= 32) { i.ip = s.ip; i.len = s.len; } if (IP.isV4(s.gw)) h.gw = s.gw; if (IP.isV4(s.dns)) h.dns = s.dns; if (IP.isV6(s.ip6)) { i.v6 = [{ ip: IP.canon(s.ip6), len: s.len6 || 64 }]; i.v6on = true; } if (IP.isV6(s.gw6)) h.gw6 = IP.canon(s.gw6);
-    h.svc = { http: d.kind === 'server', dns: false, dhcp: false, ...(s.svc || {}) }; h.records = (s.records || []).filter(r => r.name && IP.isV4(r.ip)); if (s.pool && IP.isV4(s.pool.start) && i.ip) h.pools = [{ name: 'lan', net: IP.netOf(i.ip, i.len), len: i.len, start: s.pool.start, max: s.pool.max || 50, gw: s.pool.gw || h.gw, dns: s.pool.dns || h.dns }]; else h.pools = [];
+    const d = m.d, s = n.sim || (isHost(m.d) && n.config ? hostScript(n.config) : {}); if (d.kind === 'hub') { d.ap = { ssid: s.ssid || '', key: s.key || '' }; return; } if (!isHost(d)) { d.startup = s.startup === null ? null : typeof s.startup === 'string' ? s.startup : n.config || null; const bad = n.config ? load(this.net, d, n.config) : []; if (bad.length) this.warned.set(n.id, bad); else this.warned.delete(n.id); return; }
+    const h = d.host, i = d.ifs[NIC]; h.mode = (s.mode || (['phone', 'iot', 'ipphone'].includes(d.kind) ? 'dhcp' : 'static')) === 'dhcp' ? 'dhcp' : 'static'; h.wifi = { ssid: '', key: '', ...(s.wifi || {}) }; if (s.page) h.page = s.page; if (d.kind === 'iot') h.thing = { type: 'lamp', on: false, value: 21, server: '', ...(s.thing || {}) }; if (h.mode === 'static' && IP.isV4(s.ip) && s.len > 0 && s.len <= 32) { i.ip = s.ip; i.len = s.len; } (s.nics || []).forEach((c, k) => { const x = d.ifs['FastEthernet' + (k + 1)]; if (!x) return; x.dhcp = !!c.dhcp; x.shutdown = !!c.off; if (!x.dhcp && IP.isV4(c.ip) && c.len > 0 && c.len <= 32) { x.ip = c.ip; x.len = c.len; } }); i.shutdown = !!s.off; h.forward = !!s.forward; if (IP.isV4(s.gw)) h.gw = s.gw; if (IP.isV4(s.dns)) h.dns = s.dns; if (IP.isV6(s.ip6)) { i.v6 = [{ ip: IP.canon(s.ip6), len: s.len6 || 64 }]; i.v6on = true; } if (IP.isV6(s.gw6)) h.gw6 = IP.canon(s.gw6);
+    h.svc = { http: d.kind === 'server', dns: false, dhcp: false, iot: false, ...(s.svc || {}) }; h.records = (s.records || []).filter(r => r.name && IP.isV4(r.ip)); const on = s.pool && IP.isV4(s.pool.start) && Object.values(d.ifs).find(x => x.ip && IP.inNet(s.pool.start, x.ip, x.len)); if (on) h.pools = [{ name: 'lan', net: IP.netOf(on.ip, on.len), len: on.len, start: s.pool.start, max: s.pool.max || 50, gw: s.pool.gw || h.gw, dns: s.pool.dns || h.dns }]; else h.pools = [];
   }
   /** What is stored with the drawing, so that a lab opens as it was left */
   state(n) {
-    const d = this.dev(n.id); if (!isHost(d)) { const c = running(this.net, d); const own = (n.sim && n.sim.ports) || configPorts(n.config), std = simPorts({ ...n, config: null, sim: null }).map(p => p.name); return { config: c, sim: { startup: d.startup === c ? true : d.startup, ...(!n.type && own.some(p => !std.includes(p)) || (n.sim && n.sim.model) ? { ports: own } : {}), ...pt(n) } }; } const h = d.host, i = d.ifs[NIC], v = i.v6[0], p = h.pools[0], auto = h.mode === 'dhcp';
-    return { config: null, sim: { os: (n.sim && n.sim.os) || 'linux', mode: h.mode, ip: auto ? null : i.ip, len: auto ? 0 : i.len, gw: auto ? null : h.gw, dns: auto ? null : h.dns, ip6: v ? v.ip : null, len6: v ? v.len : 0, gw6: h.gw6, svc: { ...h.svc }, records: h.records, pool: p ? { start: p.start, max: p.max } : null, ...pt(n) } };
+    const d = this.dev(n.id); if (d.kind === 'hub') return { config: null, sim: { ...d.ap } }; if (!isHost(d)) { const c = running(this.net, d); const own = (n.sim && n.sim.ports) || configPorts(n.config), std = simPorts({ ...n, config: null, sim: null }).map(p => p.name); return { config: c, sim: { startup: d.startup === c ? true : d.startup, ...(!n.type && own.some(p => !std.includes(p)) || (n.sim && n.sim.model) ? { ports: own } : {}), ...pt(n) } }; } const h = d.host, i = d.ifs[NIC], v = i.v6[0], p = h.pools[0], auto = h.mode === 'dhcp';
+    return { config: null, sim: { os: (n.sim && n.sim.os) || 'linux', mode: h.mode, ip: auto ? null : i.ip, len: auto ? 0 : i.len, gw: auto ? null : h.gw, dns: auto ? null : h.dns, ip6: v ? v.ip : null, len6: v ? v.len : 0, gw6: h.gw6, svc: { ...h.svc }, records: h.records, pool: p ? { start: p.start, max: p.max } : null, ...(PCS(n.role) ? { nics: Object.values(d.ifs).filter(x => /^FastEthernet[1-9]$/.test(x.name)).map(x => ({ ip: x.dhcp ? null : x.ip, len: x.dhcp ? 0 : x.len, dhcp: !!x.dhcp, off: x.shutdown })), off: i.shutdown, forward: !!h.forward } : {}), ...(AIR(n.role) ? { wifi: { ...h.wifi } } : {}), ...(h.thing ? { thing: { ...h.thing } } : {}), ...(h.page !== h.page0 ? { page: h.page } : {}), ...pt(n) } };
   }
   /** Writes changed device settings into the drawing. An imported configuration stays untouched until something changes it. */
   collect(T) { let hit = false; for (const n of T.nodes) { if (!this.map.has(n.id)) continue; const st = this.state(n), k = JSON.stringify(st); if (k !== this.snap.get(n.id)) { this.snap.set(n.id, k); Object.assign(n, st); hit = true; } } return hit; }
-  configure(id, sim) { const m = this.map.get(id); this.net.quietly(() => { const i = m.d.ifs[NIC]; i.ip = null; i.len = 0; i.v6 = []; Object.assign(m.d.host, { gw: null, dns: null, gw6: null }); this.boot({ id, sim }, m); }); const got = m.d.host.mode === 'dhcp' ? this.net.dhcp(m.d, m.d.ifs[NIC]) : null; this.save(id); return got; }
-  save() { this.onConfig(); this.onState(); }
-  power(id, on) { const d = this.dev(id); this.net.quietly(() => { if (on && !isHost(d)) this.net.reset(d); d.on = on; if (!on) for (const s of [...this.shells]) if (s.home === id) s.end(); }); if (on && !isHost(d) && d.startup) load(this.net, d, d.startup); if (on && isHost(d) && d.host.mode === 'dhcp') this.net.dhcp(d, d.ifs[NIC]); this.save(); }
-  wipe(id) { const d = this.dev(id); if (isHost(d)) return; d.startup = null; reload(this.net, d); this.save(); }
-  unsaved(id) { const d = this.dev(id); return !isHost(d) && d.on && d.startup !== running(this.net, d); }
+  configure(id, sim) { const m = this.map.get(id); this.net.quietly(() => { for (const i of Object.values(m.d.ifs)) { i.ip = null; i.len = 0; i.v6 = []; } Object.assign(m.d.host, { gw: null, dns: null, gw6: null }); this.boot({ id, sim }, m); }); const got = m.d.host.mode === 'dhcp' ? this.net.dhcp(m.d, m.d.ifs[NIC]) : null; for (const i of Object.values(m.d.ifs)) if (i.dhcp && i.name !== NIC) this.net.dhcp(m.d, i); this.save(id); return got; }
+  save() { this.settle(); this.onConfig(); this.onState(); }
+  /** What devices do on their own once the network changes: ask for an address again, and phones sign in at the router. */
+  settle() {
+    const key = JSON.stringify([[...this.map.values()].map(({ d }) => [d.on, isIos(d) ? running(this.net, d) : d.host ? [d.host.mode, d.host.svc, d.host.pools.length, d.host.wifi] : d.ap]), [...this.links.keys()], [...this.air].map(([k, v]) => k + v.ap)]); if (key === this.key) return; this.key = key;
+    for (const { d } of this.map.values()) if (isHost(d) && d.on) for (const i of Object.values(d.ifs)) { if ((i.name === NIC ? d.host.mode === 'dhcp' : i.dhcp) && i.up && (!i.ip || i.ip.startsWith('169.254.') || (d.kind === 'ipphone' && !d.host.tftp))) this.net.dhcp(d, i); }
+    for (const { d } of this.map.values()) if (d.kind === 'ipphone') { const h = d.host; h.number = null; if (d.on && h.tftp && d.ifs[NIC].up) { const r = this.net.tcp(d, h.tftp, 2000, { mac: d.ifs[NIC].mac, dev: d.id }); if (r.res && r.res.number) { h.number = r.res.number; h.cme = h.tftp; } } }
+    for (const [id, c] of this.calls) { const d = this.dev(id); if (!d || !d.on || !d.host.number || !this.dev(c.other)) this.hang(id); }
+  }
+  idOf(devId) { for (const [k, m] of this.map) if (m.d.id === devId) return k; return null; }
+  /* ---------- phones ---------- */
+  dial(id, number) {
+    const d = this.dev(id), h = d.host, fail = err => { this.calls.set(id, { state: 'fail', number, err }); this.onState(); }; if (!h.number) return fail('unreg'); if (number === h.number) return fail('self'); const r = this.net.tcp(d, h.cme, 2000, { dial: number }); if (r.state !== 'open') return fail('unreg'); const to = r.res && r.res.to && this.idOf(r.res.to); if (!to || !this.dev(to).on) return fail('nonum'); const c = this.calls.get(to); if (c && c.state !== 'fail') return fail('busy');
+    this.calls.set(id, { state: 'dial', other: to, number }); this.calls.set(to, { state: 'ring', other: id, number: h.number }); this.onState();
+  }
+  answer(id) { const c = this.calls.get(id); if (!c || c.state !== 'ring') return; const o = this.calls.get(c.other), a = this.dev(id), b = this.dev(c.other), voice = this.net.ping(a, b.ifs[NIC].ip, { count: 1 })[0].ok; for (const x of [c, o]) { x.state = 'talk'; x.voice = voice; } this.onState(); }
+  hang(id) { const c = this.calls.get(id); this.calls.delete(id); if (c && c.other) this.calls.delete(c.other); this.onState(); }
+  /* ---------- web and IoT ---------- */
+  browse(id, url) { const m = /^\s*(?:(https?):\/\/)?([^\s/:]+)(?::(\d+))?/i.exec(url || ''), d = this.dev(id); if (!m) return { err: 'url' }; const ip = this.net.resolve(d, m[2]); if (!ip) return { err: 'dns' }; const r = this.net.tcp(d, ip, +m[3] || (/^https$/i.test(m[1] || '') ? 443 : 80), 'GET /'); return r.state === 'open' && r.res ? { body: r.res.body || '' } : { err: r.state }; }
+  /** Things that can reach the same IoT server as this device. Both ways go over the simulated network. */
+  things(id, server) { const d = this.dev(id), ip = this.net.resolve(d, server || ''); if (!ip) return { err: 'dns' }; const r = this.net.tcp(d, ip, 1883, 'list'); if (r.state !== 'open') return { err: r.state }; return { list: [...this.map].filter(([, m]) => m.d.kind === 'iot' && m.d.on && m.d.host.thing.server && this.net.resolve(m.d, m.d.host.thing.server) === ip && this.net.tcp(m.d, ip, 1883, 'hello').state === 'open').map(([k, m]) => ({ id: k, name: m.d.name, ...m.d.host.thing })) }; }
+  thing(id, v) { Object.assign(this.dev(id).host.thing, v); this.save(); }
+  wifi(id, w) { this.dev(id).host.wifi = w; this.save(); }
+  ap(id, w) { this.dev(id).ap = w; this.save(); }
+  networks() { return [...this.map.values()].filter(m => m.role === 'ap' && m.d.on && m.d.ap.ssid).map(m => ({ ssid: m.d.ap.ssid, lock: !!m.d.ap.key })); }
+  isUp(id) { const d = this.dev(id); return !!d && !!d.host && d.ifs[NIC].up; }
+  power(id, on) { const d = this.dev(id); this.net.quietly(() => { if (on && isIos(d)) this.net.reset(d); d.on = on; if (!on) for (const s of [...this.shells]) if (s.home === id) s.end(); }); if (on && isIos(d) && d.startup) load(this.net, d, d.startup); if (on && isHost(d) && d.host.mode === 'dhcp') this.net.dhcp(d, d.ifs[NIC]); this.save(); }
+  wipe(id) { const d = this.dev(id); if (!isIos(d)) return; d.startup = null; reload(this.net, d); this.save(); }
+  unsaved(id) { const d = this.dev(id); return isIos(d) && d.on && d.startup !== running(this.net, d); }
   /** State of both cable ends: up, down, or block when spanning tree holds the port */
   linkState(id) { const l = this.links.get(id); return l ? [l.l.a, l.l.b].map(e => { const d = this.net.get(e.dev), i = d.ifs[e.if]; if (!i.up) return 'down'; const n = (i.po || i).name || i.name, v = Object.values(d.rt.stp).map(t => t.ports[n]).filter(Boolean); return v.length && v.every(p => p.state === 'BLK') ? 'block' : 'up'; }) : ['down', 'down']; }
   ports(id) { const d = this.dev(id); return Object.values(d.ifs).filter(i => i.kind !== 'svi' || !i.shutdown || i.ip).map(i => ({ name: i.name, short: short(i.name), state: i.shutdown ? 'off' : i.err ? 'down' : i.up ? 'up' : 'down', ip: i.ip ? `${i.ip}/${i.len}` : '', used: !!i.link })); }
   config(id) { return running(this.net, this.dev(id)); }
   packets(n = 300) { return this.net.log.slice(-n).map(e => ({ n: e.n, from: e.from ? this.net.get(e.from)?.name : e.dev ? this.net.get(e.dev)?.name : '', to: e.to ? this.net.get(e.to)?.name : '', drop: e.kind !== 'hop', ...(e.kind === 'hop' ? { ...describe(e.frame), vlan: e.frame.vlan } : { proto: '', src: '', dst: '', info: e.info }) })); }
-  shell(id, os, write, onEnd) { return new Shell(this, id, os, write, onEnd); }
+  shell(id, os, write, onEnd, size) { return new Shell(this, id, os, write, onEnd, size); }
 }
 
 /** Line editor on top of the command interpreters: history, cursor keys, Tab, "?", passwords and remote logins. */
 class Shell {
-  constructor(sim, id, os, write, onEnd) { Object.assign(this, { sim, home: id, os, write: s => write(s.replace(/\r?\n/g, '\r\n')), onEnd, line: '', pos: 0, h: -1, stack: [] }); sim.shells.add(this); this.open(sim.dev(id), {}); }
+  constructor(sim, id, os, write, onEnd, size = () => [80, 14]) { Object.assign(this, { sim, home: id, os, size, write: s => write(s.replace(/\r?\n/g, '\r\n')), onEnd, line: '', pos: 0, h: -1, stack: [] }); sim.shells.add(this); this.open(sim.dev(id), {}); }
   get top() { return this.stack.at(-1); }
   open(d, o) { const s = d.host ? new HostShell(this.sim.net, d, this.os) : new Session(this.sim.net, d, o); this.stack.push(s); if (this.stack.length === 1 && !d.host) this.write(`${d.name} console. Simulated device, Cisco-style commands. Press ? for help.\n\n`); this.write(s.hello || ''); if (s.done) return this.pop(); this.draw(); }
   pop() { const s = this.stack.pop(); if (this.stack.length) { this.write(`\n[Connection to ${s.d.name} closed]\n`); this.draw(); } else { this.open(this.sim.dev(this.home), {}); } }
@@ -82,9 +129,10 @@ class Shell {
   notice(m) { const l = this.line, p = this.pos; this.write(`\r\x1b[K${m}\n`); this.line = l; this.pos = p; this.redraw(); }
   recall(k) { const H = this.top.history; if (this.top.wait || !H.length) return; this.h = this.h < 0 ? (k < 0 ? H.length - 1 : -1) : this.h + k; if (this.h >= H.length || this.h < 0) { this.h = this.h < 0 && k < 0 ? 0 : -1; } this.line = this.h < 0 ? '' : H[this.h]; this.pos = this.line.length; this.redraw(); }
   enter() {
-    const s = this.top, l = this.line; this.write('\n'); let out; try { out = s.exec(l); } catch (e) { console.error(e); out = '% Internal error in the simulator.'; } if (s.clear) { s.clear = false; this.write('\x1b[2J\x1b[H'); } if (out) this.write(out + '\n'); this.line = ''; this.pos = 0; if (s.push) { const p = s.push; s.push = null; this.sim.save(); return this.open(p.dev, { remote: true, user: p.user }); } this.sim.save(); if (!this.sim.shells.has(this)) return; if (s.done) return this.pop(); this.draw();
+    const s = this.top, l = this.line; this.write('\n'); let out; try { out = s.exec(l); } catch (e) { console.error(e); out = '% Internal error in the simulator.'; } if (s.clear) { s.clear = false; this.write('\x1b[2J\x1b[H'); } if (out) this.write(out + '\n'); this.line = ''; this.pos = 0; if (s.push) { const p = s.push; s.push = null; this.sim.save(); return this.open(p.dev, { remote: true, user: p.user }); } this.sim.save(); if (!this.sim.shells.has(this)) return; if (s.tui) { s.tui.size = this.size; return this.write(s.tui.draw()); } if (s.gui) { const g = s.gui; s.gui = null; this.draw(); return this.sim.onGui(this.home, g); } if (s.done) return this.pop(); this.draw();
   }
   input(data) {
+    const m = this.top.tui; if (m) { for (const k of data.match(/\x1b\[[A-Z]|[\s\S]/g) || []) { m.key(k); if (m.done) break; } if (m.done) { this.top.tui = null; this.write('\x1b[0m\x1b[2J\x1b[H\x1b[?25h'); this.sim.save(); return this.draw(); } this.sim.save(); return this.write(m.draw()); }
     const seq = { '\x1b[A': () => this.recall(-1), '\x1b[B': () => this.recall(1), '\x1b[C': () => { if (this.pos < this.line.length) { this.pos++; this.redraw(); } }, '\x1b[D': () => { if (this.pos) { this.pos--; this.redraw(); } }, '\x1b[H': () => { this.pos = 0; this.redraw(); }, '\x1b[F': () => { this.pos = this.line.length; this.redraw(); }, '\x1b[3~': () => { this.line = this.line.slice(0, this.pos) + this.line.slice(this.pos + 1); this.redraw(); } };
     if (seq[data]) return seq[data](); data = data.replace(/\x1b\[20[01]~/g, ''); if (data[0] === '\x1b') return; data = data.replace(/\r\n/g, '\r').replace(/\n/g, '\r'); const pasted = data.length > 1;
     for (const c of data) {
