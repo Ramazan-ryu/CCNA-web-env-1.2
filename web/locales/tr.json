@@ -440,5 +440,10 @@
  "err.IMG_DUPLICATE": "Bir dosya adı iki kez geçiyor.",
  "err.IMG_IOL_NAME": "{file}: IOL dosyaları .bin ile biter ve boşluk içermez.",
  "err.IMG_IOL_LICENSE": "IOL yalnızca ana makinede kendi geçerli iourc lisans dosyanızla çalışır.",
- "err.IMG_DYN_NAME": "{file}: .image ile biten c1710, c3725 veya c7200 imajı kullanın."
+ "err.IMG_DYN_NAME": "{file}: .image ile biten c1710, c3725 veya c7200 imajı kullanın.",
+ "static.note": "Yalnızca çizim. Bu sayfada cihaz çalışmaz ve lablar yalnızca bu tarayıcıda saklanır. Gerçek cihazlar için tam uygulamayı kurun ve EVE-NG sunucunuzu bağlayın.",
+ "static.get": "Tam uygulamayı al",
+ "static.labs": "Bir topoloji çizin ve tam uygulamaya aktarın.",
+ "static.import": ".json içe aktar",
+ "err.STATIC_ONLY": "Bu sayfa yalnızca çizim içindir. Bunun için tam uygulamayı kullanın."
 }

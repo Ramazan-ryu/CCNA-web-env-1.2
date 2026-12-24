@@ -440,5 +440,10 @@
  "err.IMG_DUPLICATE": "Ein Dateiname kommt doppelt vor.",
  "err.IMG_IOL_NAME": "{file}: IOL-Dateien enden auf .bin und haben keine Leerzeichen.",
  "err.IMG_IOL_LICENSE": "IOL läuft nur mit Ihrer eigenen gültigen Lizenzdatei iourc auf dem Host.",
- "err.IMG_DYN_NAME": "{file}: Verwenden Sie ein c1710-, c3725- oder c7200-Image mit der Endung .image."
+ "err.IMG_DYN_NAME": "{file}: Verwenden Sie ein c1710-, c3725- oder c7200-Image mit der Endung .image.",
+ "static.note": "Nur Zeichnen. Auf dieser Seite laufen keine Geräte, und Labs werden nur in diesem Browser gespeichert. Für echte Geräte installieren Sie die vollständige App und verbinden Ihren EVE-NG-Server.",
+ "static.get": "Vollständige App",
+ "static.labs": "Zeichnen Sie eine Topologie und exportieren Sie sie in die vollständige App.",
+ "static.import": ".json importieren",
+ "err.STATIC_ONLY": "Diese Seite dient nur zum Zeichnen. Nutzen Sie dafür die vollständige App."
 }

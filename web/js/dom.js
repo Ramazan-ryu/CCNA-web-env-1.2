@@ -14,7 +14,10 @@ export const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b
 
 export class ApiError extends Error { constructor(e, status) { super(e.code); Object.assign(this, { code: e.code, params: e.params || {}, detail: e.detail, status }); } }
 let onSignedOut = () => {}; export const signedOut = fn => { onSignedOut = fn; };
+/* the GitHub Pages copy has no server: drawings live in this browser and nothing can be started */
+export const STATIC = document.documentElement.dataset.mode === 'static';
 export async function api(method, path, body) {
+  if (STATIC) { const r = await (await import('./offline.js')).handle(method, path, body); if (r && r.error) throw new ApiError(r.error, 501); return r; }
   let r; try { r = await fetch('api' + path, { method, credentials: 'same-origin', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined }); } catch { throw new ApiError({ code: 'OFFLINE' }, 0); }
   const j = await r.json().catch(() => null); if (r.ok) return j; const e = new ApiError((j && j.error) || { code: 'INTERNAL' }, r.status); if (e.code === 'NOT_SIGNED_IN') onSignedOut(); throw e;
 }

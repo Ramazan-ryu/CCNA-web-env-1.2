@@ -440,5 +440,10 @@
  "err.IMG_DUPLICATE": "A file name appears twice.",
  "err.IMG_IOL_NAME": "{file}: IOL files end in .bin and have no spaces.",
  "err.IMG_IOL_LICENSE": "IOL only runs with your own valid iourc licence file on the host.",
- "err.IMG_DYN_NAME": "{file}: use a c1710, c3725 or c7200 image that ends in .image."
+ "err.IMG_DYN_NAME": "{file}: use a c1710, c3725 or c7200 image that ends in .image.",
+ "static.note": "Drawing only. No devices run on this page, and your labs are saved only in this browser. To start real devices, install the full app and connect your EVE-NG server.",
+ "static.get": "Get the full app",
+ "static.labs": "Draw a network topology and export it to the full app.",
+ "static.import": "Import .json",
+ "err.STATIC_ONLY": "This page is for drawing only. Use the full app for this."
 }

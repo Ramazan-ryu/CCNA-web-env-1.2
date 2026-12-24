@@ -440,5 +440,10 @@
  "err.IMG_DUPLICATE": "Un nome di file compare due volte.",
  "err.IMG_IOL_NAME": "{file}: i file IOL finiscono in .bin e non hanno spazi.",
  "err.IMG_IOL_LICENSE": "IOL funziona solo con il tuo file di licenza iourc valido sull’host.",
- "err.IMG_DYN_NAME": "{file}: usa un’immagine c1710, c3725 o c7200 che finisca in .image."
+ "err.IMG_DYN_NAME": "{file}: usa un’immagine c1710, c3725 o c7200 che finisca in .image.",
+ "static.note": "Solo disegno. In questa pagina non funziona alcun dispositivo e i lab restano solo in questo browser. Per dispositivi reali installa l’app completa e collega il tuo server EVE-NG.",
+ "static.get": "Ottieni l’app completa",
+ "static.labs": "Disegna una topologia ed esportala nell’app completa.",
+ "static.import": "Importa .json",
+ "err.STATIC_ONLY": "Questa pagina serve solo per disegnare. Usa l’app completa."
 }

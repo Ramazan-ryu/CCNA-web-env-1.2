@@ -1,5 +1,8 @@
 # CCNA Web Lab
 
+**Open the topology editor in your browser: https://ramazan-ryu.github.io/CCNA-web-env-1.2/**
+(drawing only; for real devices, install the full app below and connect your EVE-NG server)
+
 Draw network topologies in the browser and run them on **real virtual devices managed by your own EVE-NG server**.
 
 The app is the user interface and control plane. EVE-NG runs the devices. Nothing here is simulated: a node is shown as running only when EVE-NG says so, and terminal output comes only from the node.
@@ -54,6 +57,7 @@ Cisco Packet Tracer is not part of this: it has no server or API to connect to, 
 
 ```bash
 npm test             # backend, sync, console gateway and translations
+npm run build:pages  # the drawing-only site, published from the gh-pages branch
 ```
 
 `tests/fake-eve.js` imitates EVE-NG for tests only. The app cannot load it.

@@ -440,5 +440,10 @@
  "err.IMG_DUPLICATE": "Un nom de fichier apparaît deux fois.",
  "err.IMG_IOL_NAME": "{file} : les fichiers IOL finissent par .bin, sans espaces.",
  "err.IMG_IOL_LICENSE": "IOL ne fonctionne qu’avec votre propre fichier de licence iourc sur l’hôte.",
- "err.IMG_DYN_NAME": "{file} : utilisez une image c1710, c3725 ou c7200 finissant par .image."
+ "err.IMG_DYN_NAME": "{file} : utilisez une image c1710, c3725 ou c7200 finissant par .image.",
+ "static.note": "Dessin uniquement. Aucun équipement ne fonctionne sur cette page et vos labs restent dans ce navigateur. Pour démarrer de vrais équipements, installez l’application complète et connectez votre serveur EVE-NG.",
+ "static.get": "Obtenir l’application complète",
+ "static.labs": "Dessinez une topologie et exportez-la vers l’application complète.",
+ "static.import": "Importer .json",
+ "err.STATIC_ONLY": "Cette page sert uniquement au dessin. Utilisez l’application complète."
 }
