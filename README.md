@@ -24,13 +24,15 @@ To build your own, add devices from the left, connect them with **Cable**, then 
 - **Computers** (Linux or Windows): desktop with network settings, terminal, browser, services and a console app. In the terminal, `nmtui`, `nmcli`, `ip`, `ipconfig` and `netsh` change the same settings.
 - **Cables:** copper straight-through and cross-over, fiber optic (gigabit ports), serial and console. Automatic picks the right copper cable.
 - **More ports:** the panel adds network cards to computers and servers, Ethernet ports to routers and switches, and serial modules to routers. A Linux server with two cards routes after `sysctl -w net.ipv4.ip_forward=1`.
-- **Wi-Fi:** add an access point, then choose its network on a laptop, smartphone or IoT device.
+- **Firewall:** double-click it to open its windows: quick setup, interfaces and VLANs, rules, NAT with port forwarding, DHCP, routes and a log. Every change is made with ordinary commands, which the window shows.
+- **Wi-Fi:** add an access point, then choose its network on a laptop, smartphone or IoT device. The circle shows the range. A device outside it loses the connection.
 - **IP phones:** the router needs DHCP with `option 150` and `telephony-service`; the phone's panel shows the commands. A PC can be connected behind the phone, with a voice VLAN on the switch.
-- **IoT:** turn on the IoT service on a server, enter its address on each device, then open **My devices** on a computer or smartphone.
+- **IoT:** turn on the IoT service on a server, enter its address on each device, then open **My devices** on a computer or smartphone. **Automation** there makes rules such as "motion turns on the lamp".
+- **Calls:** phones ring. During a call, type a sentence and the browser reads it aloud, or hold the microphone button and hear your recording. Everything happens in your own browser, and nothing is sent anywhere.
 
-**Simulated:** VLANs, trunks, spanning tree, EtherChannel, port security, static routes, OSPF, HSRP, DHCP, NAT, access lists, SSH and Telnet between devices, IPv6 addresses and static routes, DNS and web servers, IP telephony with calls, Wi-Fi with a password, and IoT devices. **More > Packet list** shows where a packet was dropped and why.
+**Simulated:** VLANs, trunks, spanning tree, EtherChannel, port security, static routes, OSPF, HSRP, DHCP, NAT, access lists, SSH and Telnet between devices, IPv6 addresses and static routes, DNS and web servers, IP telephony with calls and sound, Wi-Fi with a password and range, a stateful firewall (`ip inspect`), and IoT devices with rules. **More > Packet list** shows where a packet was dropped and why.
 
-**Not simulated:** EIGRP, BGP, OSPFv3, VPN, IPv6 access lists, wireless controllers and radio range, IoT rules, real sound in calls, and anything on Linux or Windows other than network commands and the listed apps. A firewall works as a router with access lists and NAT. The simulator is original code and contains no Cisco software.
+**Not simulated:** EIGRP, BGP, OSPFv3, VPN, IPv6 access lists, wireless controllers, walls and radio interference, calls between two people on different computers, and anything on Linux or Windows other than network commands and the listed apps. On the command line a firewall works like a router, not like a Cisco ASA. The simulator is original code and contains no Cisco software.
 
 ## Import and export
 
@@ -49,7 +51,7 @@ Cisco encrypts `.pkt` and does not publish the format, so this app does not touc
 - **From Packet Tracer:** choose **Import lab** and pick the `.pkt`. The page shows the steps: open it in Packet Tracer, **Extensions > Builder Code Editor > Export > Copy**, paste the code here. The code is read, never run.
 - **To Packet Tracer:** choose **Export > Cisco Packet Tracer (.pkt)**, copy the code, then in Packet Tracer **Builder Code Editor > Paste > Run** and **File > Save As**.
 
-Devices this simulator does not know are listed as not imported. Wi-Fi settings, extra network cards, fiber modules, and DNS and DHCP services on a server have to be set by hand in Packet Tracer; the export lists them. The generated code was checked against the extension's source and documentation, not yet in Packet Tracer itself.
+Devices this simulator does not know are listed as not imported. Wi-Fi settings, extra network cards, fiber modules, and DNS and DHCP services on a server have to be set by hand in Packet Tracer; the export lists them. The generated code was run through the extension's real source with an imitation of Packet Tracer, not yet in Packet Tracer itself. After **Run**, the code checks itself and shows a message: `OK: 5 devices, 4 cables`, or a list of what is missing. Firewall protection uses `ip inspect`, which on a 2911 needs the `securityk9` license.
 
 Exported files contain no device images; install those in the target program.
 
@@ -88,7 +90,7 @@ For other people to reach it, use HTTPS: see [deployment](docs/DEPLOYMENT.md).
 - One EVE-NG server. The adapter and the database already carry a server id for more.
 - Telnet consoles only. VNC and RDP nodes start normally, but the app says it cannot show their console.
 - EVE-NG Community runs one lab at a time through this app, because its console ports repeat between labs of one account.
-- For EVE-NG, GNS3 and CML, laptops, smartphones and IoT devices are exported as computers, access points and IP phones as bridges, and serial cables between routers as Ethernet.
+- For EVE-NG, GNS3 and CML, laptops, smartphones and IoT devices are exported as computers, access points and IP phones as bridges, and serial cables between routers as Ethernet. A firewall is exported as a router. Its `ip inspect` protection does not work on CML IOL-XE images.
 - What an imported file holds but this app cannot show, such as pictures, is listed after the import.
 - GNS3 exports carry the drawing and PC addresses, but not router configurations, because their routers need an image first.
 - Developed against EVE-NG's documentation, the open-source UNetLab code and a test double. On a real **EVE-NG 6.2.0-4 Community** server (24 December 2026) the sign-in check, network types, device types and node list were read and match. **Creating labs, starting nodes and consoles have not been run there yet**: use the [acceptance list](docs/DEPLOYMENT.md#first-check-on-your-server).

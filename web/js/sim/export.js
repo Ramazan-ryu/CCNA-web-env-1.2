@@ -11,8 +11,10 @@ function plain(T) {
   for (const l of links) if (l.kind === 'serial' && [l.a, l.b].every(e => by.has(e.node) && own(by.get(e.node)))) { for (const e of [l.a, l.b]) { const n = by.get(e.node), was = (simPorts(n, T.links).find(p => p.kind === 'serial' && p.id === e.port) || {}).name, used = links.flatMap(x => x === l || x.kind !== 'ethernet' ? [] : [x.a, x.b]).filter(x => x.node === n.id).map(x => x.port); let p = 0; while (used.includes(p)) p++; const now = (simPorts({ ...n, ethernet: Math.max(n.ethernet || 4, p + 1) }).find(x => x.kind === 'ethernet' && x.id === p) || {}).name; if (typeof n.config === 'string' && was && now) n.config = n.config.split(/^!$/m).filter(b => !new RegExp(`^\\s*interface ${now}\\s*$`, 'm').test(b)).join('!').replaceAll(was, now).replace(/^ (clock rate|encapsulation ppp).*\n/gm, ''); e.port = p; } l.kind = 'ethernet'; }
   return { ...T, nodes, nets, links: links.filter(l => !(l.a.net !== undefined && l.b.net !== undefined)).map(({ cable, ...l }) => l) };
 }
+/* real devices take only plain letters in their notes */
+const IOSISH = n => typeof n.config === 'string' && ['router', 'switch', 'firewall'].includes(n.role);
 export function forExport(kind, topology) {
-  if (kind === 'json') return topology; if (!['pt', 'ptb'].includes(kind)) topology = plain(topology); const cml = kind === 'cml', eve = kind === 'eve' || kind === 'unl';
+  if (kind === 'json') return topology; topology = { ...topology, nodes: topology.nodes.map(n => IOSISH(n) ? { ...n, config: n.config.replace(/^( *(?:description|remark|banner)\b.*)$/gm, l => l.replace(/[^\x20-\x7e]/g, '?')) } : n) }; if (!['pt', 'ptb'].includes(kind)) topology = plain(topology); const cml = kind === 'cml', eve = kind === 'eve' || kind === 'unl';
   return { ...topology, nodes: topology.nodes.map(n => {
     const s = n.sim; if (!s) return n; const used = topology.links.flatMap(l => [l.a, l.b]).filter(e => e.node === n.id).length;
     if (HOST(n.role)) {
