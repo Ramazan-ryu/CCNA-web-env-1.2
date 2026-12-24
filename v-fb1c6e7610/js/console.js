@@ -42,6 +42,8 @@ export class ConsoleDock {
     this.grip.addEventListener('keydown', e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); size(this.el.offsetHeight + (e.key === 'ArrowUp' ? 40 : -40)); } }); this.ro = new ResizeObserver(() => this.refit()); this.ro.observe(this.body);
   }
   refit() { if (this.cur && this.body.offsetHeight > 20) try { this.cur.fit.fit(); } catch { /* not laid out yet */ } }
+  /** Types one command into the terminal of a simulated computer */
+  type(node, cmd) { this.open(node); const x = this.tabs.find(x => x.node.id === node.id); if (x && x.sh) x.sh.input(cmd + '\r'); }
   open(node) { let x = this.tabs.find(x => x.node.id === node.id); if (!x) { x = this.sim ? new SimSession(this.sim, node, () => this.draw(), x => this.shut(x)) : new Session(this.lab, node, () => this.draw()); this.tabs.push(x); } else { x.node = node; if (x.state === 'closed') x.retry(); } const first = this.el.hidden; this.el.hidden = false; this.show(x); if (first) this.onLayout(); }
   show(x) { this.cur = x; if (x) { fill(this.body, x.el); if (!x.opened) { x.term.open(x.el); x.opened = true; } } this.draw(); this.refit(); if (x) x.term.focus(); }
   /** Starts the terminal again after its device changed */
