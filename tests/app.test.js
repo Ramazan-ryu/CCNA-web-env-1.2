@@ -50,6 +50,10 @@ test('EVE-NG password never reaches browser, disk in clear text, or logs; addres
   assert.equal(w.eve.st.html5, '-1');
 });
 
+test('a pasted page address is reduced to the server address', async t => {
+  const w = await world(t); for (const tail of ['/legacy/', '/legacy/topology', '/#!/login', '/']) { const r = await w.admin('PUT', '/settings', { baseUrl: w.eve.url + tail }); assert.equal(r.body.baseUrl, w.eve.url, tail); } w.app.rt.cache.clear(); assert.equal((await w.admin('GET', '/eve/health')).body.state, 'ok');
+});
+
 test('health: version, only real metrics, bad password, offline, expired session', async t => {
   const w = await world(t); let h = (await w.admin('GET', '/eve/health')).body; assert.deepEqual([h.state, h.edition, h.metrics.mem, 'docker' in h.metrics], ['ok', 'community', 41, false]);
   w.eve.st.session = null; w.app.rt.cache.clear(); h = (await w.admin('GET', '/eve/health')).body; assert.equal(h.state, 'ok'); assert.equal(w.eve.st.logins, 2);

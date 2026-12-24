@@ -17,7 +17,7 @@ export class Runtime {
   publicSettings() { const { password, ...r } = this.settings(); return { ...r, hasPassword: !!password }; }
   mergeSettings(p) {
     const cur = this.settings(), o = { ...cur }, bad = f => { throw new AppError('SETTING_INVALID', 422, { field: f }); };
-    if (p.baseUrl !== undefined) { let u; try { u = new URL(p.baseUrl); } catch { bad('baseUrl'); } if (!/^https?:$/.test(u.protocol) || u.username || u.password || u.search || u.hash) bad('baseUrl'); o.baseUrl = u.origin + u.pathname.replace(/\/$/, ''); }
+    if (p.baseUrl !== undefined) { let u; try { u = new URL(p.baseUrl); } catch { bad('baseUrl'); } if (!/^https?:$/.test(u.protocol) || u.username || u.password || u.search) bad('baseUrl'); o.baseUrl = u.origin + u.pathname.replace(/\/(legacy|api)(\/.*)?$/, '').replace(/\/+$/, ''); } // people paste the page they see, such as /legacy/ or /#!/login; the API is at the root
     for (const [k, max] of [['username', 100], ['consoleHost', 255], ['ca', 20000]]) if (p[k] !== undefined) o[k] = String(p[k]).trim().slice(0, max);
     if (o.consoleHost && !/^[A-Za-z0-9.:_-]+$/.test(o.consoleHost)) bad('consoleHost');
     if (o.ca && !/-----BEGIN CERTIFICATE-----/.test(o.ca)) bad('ca');
