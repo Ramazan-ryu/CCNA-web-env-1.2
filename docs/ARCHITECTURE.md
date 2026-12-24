@@ -1,0 +1,88 @@
+# Architecture
+
+## Overview
+
+```mermaid
+flowchart LR
+  subgraph Users
+    B[Browser<br>editor, terminal]
+  end
+  subgraph App server
+    P[TLS proxy or built-in TLS]
+    A[App backend<br>users, labs, audit]
+    D[(SQLite<br>EVE-NG password encrypted)]
+    R[EVE-NG adapter]
+    G[Console gateway]
+  end
+  subgraph Private management network
+    E[EVE-NG API]
+    N[Node consoles<br>telnet]
+  end
+  B -- HTTPS --> P --> A
+  B -- WebSocket over TLS --> P --> G
+  A --- D
+  A --> R -- HTTPS, cookie session --> E
+  G -- TCP --> N
+```
+
+The browser never learns the EVE-NG address, account or console ports. (Administrators see the address.)
+
+| Part | File | Job |
+|---|---|---|
+| Web API, sessions, access rights | `server/app.js` | Every lab call checks view, edit or owner |
+| Runtime | `server/runtime.js` | Settings, node state, start and stop, limits, image tests |
+| Adapter | `server/eve/adapter.js` | The only file that knows EVE-NG endpoints. A second backend implements the same methods |
+| HTTP client | `server/eve/client.js` | Login, timeouts, retries for reads only, TLS |
+| Sync | `server/eve/sync.js` | Topology to EVE-NG and back, one result per object |
+| Topology model | `server/topology.js` | Checks, `.unl` import and export |
+| Console gateway | `server/consoles.js` | WebSocket to telnet, replay after a dropped connection |
+
+## Verified integration method
+
+Checked on 24 December 2026. **Sources:** [D] EVE-NG's [API how-to](https://www.eve-ng.net/index.php/how-to-eve-ng-api/), [U] the open-source [UNetLab code](https://github.com/dainok/unetlab) EVE-NG grew from, [S] the open-source [evengsdk](https://github.com/ttafsir/evengsdk) client, [C] the official cookbooks ([Community 6.3](https://www.eve-ng.net/wp-content/uploads/2025/04/EVE-CE-BOOK-6.3-2024.pdf), [Professional 6.6](https://www.eve-ng.net/wp-content/uploads/2024/05/EVE-PE-BOOK-6.6-2024.pdf)), [F] an EVE-NG forum post.
+
+| Need | Call | Source | Note |
+|---|---|---|---|
+| Sign in | `POST /api/auth/login` with `html5: -1` | D, S, F | `-1` asks for native consoles, so node URLs are `telnet://host:port` |
+| Health, version | `GET /api/status` | D | "PRO" in the version text means Professional |
+| Device types, images | `GET /api/list/templates/`, `/{template}` | D | Image list is in `options.image.list` |
+| Labs, folders | `/api/labs`, `/api/folders` | D | |
+| Nodes | `/api/labs/{path}/nodes` | D, U | Older releases return no id; the app then finds the node by name |
+| Cables | create a bridge, then `PUT .../nodes/{id}/interfaces` | U, S | `{"0": "5"}` joins port 0 to network 5, `{"1": "2:17"}` is a serial cable, `""` disconnects |
+| Start, stop, wipe | `GET .../nodes/{id}/start` and so on | D | Professional stop adds `/stopmode=3` [S] |
+| Startup config | `PUT .../configs/{id}` | U, S | Professional also needs `cfsid` |
+| Node state | `status` in the node list | U | 0 and 1 stopped, 2 and 3 running |
+
+What this means for the design:
+
+- **One dedicated account.** A second login with the same user ends the first [D]. The app keeps one session.
+- **"Started" is not proof.** Users report success answers for nodes that never start. The app shows "Starting" until the node list says running, and an error after 90 seconds.
+- **Start and stop are GET requests.** They are never retried automatically.
+- **One running lab on Community.** Console ports are `32768 + 128 x tenant + node id` [U], so two labs of one account would share ports.
+- **No file access.** The API cannot upload images or read permissions. The image page gives exact host commands instead, and a test start is the proof.
+
+EVE-NG does not publish a complete API reference, and its staff suggest watching the browser's own calls for the rest [F]. Rows without [D] can therefore differ between releases. When a call is refused, the app shows EVE-NG's own message.
+
+## State and conflicts
+
+- `Send to EVE-NG` compares the drawing with what is on the server and changes only the differences. Each object reports its own result, and sending again retries only what failed.
+- After every sync the app stores a fingerprint of the remote lab. If it changes, the user chooses to load the EVE-NG version or overwrite it. Moving nodes on the canvas does not count.
+- Two people editing one lab: the second save is refused, and that person can load the newer version or keep a copy.
+
+## Security
+
+- EVE-NG password: AES-256-GCM in the database, key from `APP_SECRET`. Never sent to browsers or logs. Changing the server address requires typing it again, so a saved password cannot be sent to another host.
+- App passwords: scrypt. Sessions: random, stored hashed, HttpOnly and SameSite=Strict cookies.
+- Consoles: same-origin check, signed-in user, edit right on that lab. Losing access closes open consoles. The gateway connects only to the configured host.
+- Activity log: who, what, which lab or node, result. No passwords or console text.
+
+## Phases
+
+| Phase | Content | EVE-NG needed | State |
+|---|---|---|---|
+| 1. Browser MVP | Editor, labs, sharing, import and export, users, languages, themes | no | done |
+| 2. EVE-NG MVP | Health, templates and images, sync, start and stop, telnet consoles, limits, activity log | yes | done, needs acceptance on a live server |
+| 3. Hardening | Acceptance on your exact edition, fixes for its differences, load test | yes | next |
+| 4. More console types | VNC and RDP through Apache Guacamole, packet capture | yes | later |
+| 5. Second backend | Cisco Modeling Labs adapter, which brings licensed Cisco IOS images | CML instead | proposed |
+| 6. Scale | Several EVE-NG servers, teams, single sign-on, one EVE-NG account per user | yes | later |

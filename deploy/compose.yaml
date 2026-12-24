@@ -1,0 +1,18 @@
+# DOMAIN=labs.example.com APP_SECRET=... docker compose -f deploy/compose.yaml up -d --build
+services:
+  app:
+    build: ..
+    restart: unless-stopped
+    environment: { APP_SECRET: "${APP_SECRET:?set a long random APP_SECRET}", TRUST_PROXY: "1", COOKIE_SECURE: "1" }
+    volumes: [app-data:/data]
+    # "management" is where EVE-NG lives; the proxy is not on it
+    networks: [public, management]
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment: { DOMAIN: "${DOMAIN:?set DOMAIN}" }
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy-data:/data"]
+    networks: [public]
+networks: { public: {}, management: {} }
+volumes: { app-data: {}, caddy-data: {} }
