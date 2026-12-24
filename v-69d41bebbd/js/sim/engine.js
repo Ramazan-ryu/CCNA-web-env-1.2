@@ -76,9 +76,9 @@ const newConf = kind => ({
   hostname: null, ipRouting: kind === 'router', v6Routing: false, vlans: { 1: { name: 'default' } }, statics: [], ospf: {}, acls: {},
   nat: { statics: [], pools: {}, rules: [] }, dhcp: { pools: {}, excluded: [] }, users: {}, enableSecret: null, enablePassword: null,
   lines: { con: {}, vty: {} }, banner: null, domain: null, domainLookup: true, rsa: 0, sshVersion: null, stp: { mode: 'pvst', prio: {}, off: {}, pfDefault: false, guardDefault: false },
-  gateway: null, nameServers: [], cdp: true, lldp: false, passEnc: false, misc: [], cme: { on: false, src: null, maxE: 0, maxDn: 0, auto: [], dns: {}, phones: {} },
+  gateway: null, nameServers: [], cdp: true, lldp: false, passEnc: false, misc: [], cme: { on: false, src: null, maxE: 0, maxDn: 0, auto: [], dns: {}, phones: {} }, inspect: {},
 });
-const newRt = () => ({ mac: new Map(), arp: new Map(), nat: [], bind: new Map(), rib: [], stp: {}, ospf: {}, hsrp: {}, pend: new Map(), reg: new Map(), log: [], bootAt: Date.now() });
+const newRt = () => ({ mac: new Map(), arp: new Map(), nat: [], bind: new Map(), rib: [], stp: {}, ospf: {}, hsrp: {}, pend: new Map(), reg: new Map(), sess: new Map(), fwlog: [], log: [], bootAt: Date.now() });
 
 class Net {
   constructor() {
@@ -95,7 +95,7 @@ class Net {
   macOf(seed) { let a = 0x811c9dc5; for (const c of seed) a = Math.imul(a ^ c.charCodeAt(0), 0x01000193); a ^= a >>> 16; a = Math.imul(a, 0x85ebca6b); a ^= a >>> 13; a = Math.imul(a, 0xc2b2ae35); a = (a ^ a >>> 16) >>> 0; const h = a.toString(16).padStart(8, '0'); return `0050.${h.slice(0, 4)}.${h.slice(4)}`; }
   makeIf(d, name, kind) {
     const i = { name, kind, dev: d.id, mac: d.seed ? this.macOf(d.seed + '|' + name) : this.newMac(), shutdown: false, desc: '', ip: null, len: 0, dhcp: false, v6: [], v6on: false, link: null, up: false, err: null, l2: false,
-      helper: [], aclIn: null, aclOut: null, nat: null, encap: null, native: false, ospf: null, ospfCost: null, ospfPrio: 1, ospfNet: null, hello: null, dead: null, hsrp: {}, ch: null, po: null, members: [],
+      helper: [], aclIn: null, aclOut: null, insIn: null, insOut: null, nat: null, encap: null, native: false, ospf: null, ospfCost: null, ospfPrio: 1, ospfNet: null, hello: null, dead: null, hsrp: {}, ch: null, po: null, members: [],
       serialEncap: 'hdlc', bandwidth: null, clock: null, cdp: true, rx: 0, tx: 0, sw: newSw(), speed: null, duplex: null, trunk: false };
     d.ifs[name] = i; return i;
   }
@@ -533,6 +533,7 @@ class Net {
     const r = this.route(d, pkt.dst, this.hash(pkt));
     if (!r) { this.drop(d, `${d.name} has no route to ${pkt.dst}`, pkt); return false; }
     if (!pkt.src) pkt.src = fam(pkt.dst) === 4 ? r.ifc.ip : (r.ifc.v6.find(a => inNet(r.nh || pkt.dst, a.ip, a.len)) || r.ifc.v6[0] || { ip: this.ll(r.ifc) }).ip;
+    if (isIos(d)) for (const [set, x] of Object.entries(d.c.inspect)) if (x.rt.includes(pkt.proto)) this.remember(d, set, pkt);
     this.out(d, r.ifc, r.nh || pkt.dst, pkt); return true;
   }
   hash(p) { return Number((big(p.src || '0.0.0.0') ^ big(p.dst)) & 0xffn); }
@@ -547,8 +548,9 @@ class Net {
     this.sendIp(d, { src, dst: pkt.src, proto: 'icmp', icmp: { type, orig: { src: pkt.src, dst: pkt.dst, proto: pkt.proto, id: pkt.proto === 'icmp' ? pkt.icmp.id : pkt.l4.sport, seq: pkt.icmp && pkt.icmp.seq, dport: pkt.l4 && pkt.l4.dport } } });
   }
   ipIn(d, l, pkt) {
-    if (isIos(d) && l.aclIn && fam(pkt.dst) === 4 && !this.acl(d, l.aclIn, pkt)) { this.drop(d, `Access list ${l.aclIn} inbound on ${short(l.name)} denied ${pkt.src} to ${pkt.dst}`, pkt); return this.icmpErr(d, l, pkt, 'prohibited'); }
-    if (l.nat === 'outside') pkt = this.natIn(d, pkt);
+    const v4 = fam(pkt.dst) === 4, back = v4 && d.rt.sess.size > 0 && this.session(d, l.nat === 'outside' ? this.natIn(d, pkt) : pkt);
+    if (isIos(d) && l.aclIn && v4 && !back && !this.checked(d, l, l.aclIn, pkt)) { this.drop(d, `Access list ${l.aclIn} inbound on ${short(l.name)} denied ${pkt.src} to ${pkt.dst}`, pkt); return this.icmpErr(d, l, pkt, 'prohibited'); }
+    if (l.nat === 'outside') pkt = this.natIn(d, pkt); if (l.insIn && v4 && !back) this.remember(d, l.insIn, pkt);
     if (this.isLocal(d, l, pkt.dst)) return this.localIn(d, l, pkt);
     const v6 = fam(pkt.dst) === 6;
     if (!(isIos(d) && (v6 ? d.c.v6Routing : d.c.ipRouting)) && !(d.host && d.host.forward && !v6)) { if (pkt.dst !== '255.255.255.255' && isIos(d)) this.drop(d, `${d.name} is not routing${v6 ? ' IPv6 (ipv6 unicast-routing is off)' : ''}`, pkt); return; }
@@ -559,8 +561,24 @@ class Net {
     if (r.r.nhs[0].ifc.kind === 'loop' || r.ifc.name === 'Null0') return;
     let q = { ...pkt, ttl: pkt.ttl - 1 };
     if (l.nat === 'inside' && r.ifc.nat === 'outside') { q = this.natOut(d, r.ifc, q); if (!q) return this.drop(d, 'NAT pool is exhausted', pkt); }
-    if (r.ifc.aclOut && !v6 && !this.acl(d, r.ifc.aclOut, q)) { this.drop(d, `Access list ${r.ifc.aclOut} outbound on ${short(r.ifc.name)} denied ${q.src} to ${q.dst}`, pkt); return this.icmpErr(d, l, pkt, 'prohibited'); }
+    if (r.ifc.insOut && !v6 && !back) this.remember(d, r.ifc.insOut, pkt);
+    if (r.ifc.aclOut && !v6 && !back && !this.checked(d, r.ifc, r.ifc.aclOut, q)) { this.drop(d, `Access list ${r.ifc.aclOut} outbound on ${short(r.ifc.name)} denied ${q.src} to ${q.dst}`, pkt); return this.icmpErr(d, l, pkt, 'prohibited'); }
     this.out(d, r.ifc, r.nh || q.dst, q, () => this.icmpErr(d, l, pkt, 'host-unreachable'));
+  }
+  /* ---------- stateful inspection: answers to an allowed connection pass without a rule ---------- */
+  tuple(p) { const id = p.proto === 'icmp' ? p.icmp.id : 0; return p.proto === 'icmp' ? ['icmp', p.src, id, p.dst, id] : [p.proto, p.src, p.l4.sport, p.dst, p.l4.dport]; }
+  remember(d, set, p) {
+    const x = d.c.inspect[set]; if (!x || !x.on.includes(p.proto) || p.dst === '255.255.255.255' || (p.proto === 'icmp' ? p.icmp.type !== 'echo' : p.proto === 'tcp' && p.l4.flags !== 'SYN')) return;
+    const k = this.tuple(p).join('|'); if (!d.rt.sess.has(k) && d.rt.sess.size > 499) d.rt.sess.delete(d.rt.sess.keys().next().value); d.rt.sess.set(k, { proto: p.proto, src: p.src, dst: p.dst, sport: p.l4 ? p.l4.sport : null, dport: p.l4 ? p.l4.dport : null, t: Date.now() });
+  }
+  session(d, p) {
+    if (p.proto === 'icmp' && p.icmp.orig) { const o = p.icmp.orig; return d.rt.sess.has([o.proto, o.src, o.id, o.dst, o.proto === 'icmp' ? o.id : o.dport].join('|')); } if (p.proto === 'icmp' && p.icmp.type !== 'echo-reply') return false; if (!['icmp', 'tcp', 'udp'].includes(p.proto)) return false;
+    const [a, b, c, e, f] = this.tuple(p); return d.rt.sess.has([a, e, f, b, c].join('|'));
+  }
+  /* an access list with a record of what it blocked */
+  checked(d, l, name, p) {
+    this.hit = null; const ok = this.acl(d, name, p), r = this.hit; if (ok && !(r && r.log)) return ok;
+    d.rt.fwlog.push({ t: Date.now(), ifc: l.name, ok, proto: p.proto, src: p.src, dst: p.dst, sport: p.l4 ? p.l4.sport : null, dport: p.l4 ? p.l4.dport : null }); if (d.rt.fwlog.length > 200) d.rt.fwlog.shift(); if (r && r.log) this.syslog(d, `%SEC-6-IPACCESSLOGP: list ${name} ${ok ? 'permitted' : 'denied'} ${p.proto} ${p.src}${p.l4 ? `(${p.l4.sport})` : ''} -> ${p.dst}${p.l4 ? `(${p.l4.dport})` : ''}, 1 packet`); return ok;
   }
   acl(d, name, pkt, srcOnly) {
     const a = d.c.acls[name]; if (!a || !a.rules.some(r => !r.remark)) return true;
@@ -575,7 +593,7 @@ class Net {
         if (r.established && !/ACK|RST/.test(pkt.l4.flags || '')) continue;
         if (r.icmp && r.icmp !== pkt.icmp.type) continue;
       }
-      r.hits = (r.hits || 0) + 1; return r.action === 'permit';
+      r.hits = (r.hits || 0) + 1; this.hit = r; return r.action === 'permit';
     }
     return false;
   }

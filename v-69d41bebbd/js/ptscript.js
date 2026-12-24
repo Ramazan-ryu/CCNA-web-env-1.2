@@ -21,7 +21,8 @@ function commands(o, map, router, l3) {
     let gone = false; const c = l.replace(PHY, p => map.get(p) || (gone = true, p)).replace(/^crypto key generate rsa(?: general-keys)?( modulus)/, 'crypto key generate rsa general-keys$1'); if (/^\s/.test(raw)) { if (open && !gone) { if (l3 && c === 'switchport mode trunk' && !body.some(b => /encapsulation/.test(b))) body.push('switchport trunk encapsulation dot1q'); body.push(c); } continue; }
     close(); if (gone) { continue; } if (/^(interface|router|line|vlan \d|ip dhcp pool|ip access-list|ipv6 router|telephony-service|ephone)\b/.test(c)) open = c; else out.push(c);
   }
-  close(); return /^auto assign/m.test(out.join('\n')) ? out.join('\n').replace(/^ephone \d+\n(?:.*\n)*?exit\n?/gm, '').split('\n').filter(Boolean) : out; // phones get other MAC addresses there and register again
+  close(); for (const [i, l] of out.entries()) if (/^(description|remark|banner)/.test(l)) out[i] = l.replace(/[^\x20-\x7e]/g, '?');
+  return /^auto assign/m.test(out.join('\n')) ? out.join('\n').replace(/^ephone \d+\n(?:.*\n)*?exit\n?/gm, '').split('\n').filter(Boolean) : out; // phones get other MAC addresses there and register again
 }
 /** @returns { code, notes }: notes lists what has to be done by hand in Packet Tracer */
 export function toScript({ topology: t }) {
@@ -59,7 +60,10 @@ export function toScript({ topology: t }) {
     if (l.cable === 'fiber') notes.push(`${who(l.a)} - ${who(l.b)}: fiber`);
     if (!a || !b) { notes.push(`${who(l.a)} - ${who(l.b)}`); continue; } const g = e => group.get(e.node ?? e.net); link.push(`addLink(${[...a, ...b].map(S).join(', ')}, ${S(l.kind === 'serial' ? 'serial' : ['straight', 'cross'].includes(l.cable) ? l.cable : g(l.a) === g(l.b) ? 'cross' : 'straight')});`);
   }
-  for (const l of t.labels) notes.push(l.text.replace(/\n/g, ' / ')); return { code: [...dev, ...mod, ...link, ...conf].join('\n') + '\n', notes };
+  for (const l of t.labels) notes.push(l.text.replace(/\n/g, ' / ')); for (const n of t.nodes) if (/^ip inspect name/m.test(n.config || '')) notes.push(`${n.name}: ip inspect (2911: license boot module c2900 technology-package securityk9)`);
+  /* runs inside Packet Tracer after everything else and says what is missing there */
+  const want = link.map(l => JSON.parse('[' + l.slice(8, -2) + ']')), names = dev.map(l => JSON.parse('[' + l.slice(10, -2) + ']')[0]), check = `try { (function () { var bad = []; ${S(names)}.forEach(function (n) { if (!ipc.network().getDevice(n)) bad.push(n); }); ${S(want.map(l => l.slice(0, 4)))}.forEach(function (l) { var d = ipc.network().getDevice(l[0]), p = d && d.getPort(l[1]); if (!p || !p.getLink()) bad.push(l[0] + " " + l[1] + " - " + l[2] + " " + l[3]); }); ipc.appWindow().showMessageBox("CCNA Web Lab", bad.length ? "Missing: " + bad.join("; ") : "OK: ${names.length} devices, ${want.length} cables", "", 3, 0x00000400, 0x00000400, 0x00000400); })(); } catch (e) { }`;
+  return { code: [...dev, ...mod, ...link, ...conf, check].join('\n') + '\n', notes };
 }
 
 /* ---------- from Packet Tracer ---------- */
