@@ -33,7 +33,7 @@ export class Player {
   }
   layers(x) {
     const f = x.frame, p = f && f.data, name = id => { const d = id && this.sim.dev(id); return d ? d.name : ''; }, L = []; if (x.e.kind !== 'hop') L.push([t('play.why'), x.e.info]); if (!f) return L; const port = (d, i) => { const v = this.sim.net.get(d); return v && i ? `${v.name} ${HOST(v.kind) ? '' : short(i)}`.trim() : ''; };
-    if (p.l4) { const l = p.l4; L.push([t('play.l7'), [x.d.proto, x.d.info].join(' ')], [t('play.l4'), `${p.proto.toUpperCase()} ${l.sport} → ${l.dport}${l.flags ? `, ${l.flags}` : ''}`]); } if (p.proto) L.push([t('play.l3'), `${p.src} → ${p.dst}, TTL ${p.ttl}${p.proto === 'icmp' ? `, ${x.d.proto} ${x.d.info}` : ''}`]); else if (f.type === 'arp' || f.type === 'nd') L.push([t('play.l3'), `${x.d.proto}: ${x.d.info}`]);
+    if (p.l4) { const l = p.l4; L.push([t('play.l7'), [x.d.proto, x.d.info].join(' ')], [t('play.l4'), `${p.proto.toUpperCase()} ${l.sport} → ${l.dport}${l.flags ? `, ${l.flags}` : ''}`]); } if (p.proto) L.push([t('play.l3'), `${p.src} → ${p.dst}, TTL ${p.ttl}${p.dscp ? `, DSCP ${p.dscp}` : ''}${p.proto === 'icmp' ? `, ${x.d.proto} ${x.d.info}` : ''}`]); else if (f.type === 'arp' || f.type === 'nd') L.push([t('play.l3'), `${x.d.proto}: ${x.d.info}`]);
     if (f.src) L.push([t('play.l2'), `${f.src} → ${f.dst}${f.vlan != null ? `, VLAN ${f.vlan}` : ''}`]); if (x.e.kind === 'hop') L.push([t('play.l1'), `${port(x.e.from, x.e.fi) || name(x.from)} → ${port(x.e.to, x.e.ti) || name(x.to)}`]); return L;
   }
   draw() {

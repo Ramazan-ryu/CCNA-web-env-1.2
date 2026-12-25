@@ -24,7 +24,7 @@ function ip(p) {
   else if (p.proto === 'gre') { proto = 47; b = [p.gkey ? 0x20 : 0, 0, ...(six(p.inner.dst) ? [0x86, 0xdd] : [8, 0]), ...(p.gkey ? u32(p.gkey) : []), ...ip(p.inner)]; }
   else if (p.proto === 'esp') { proto = 50; b = esp(p); }
   else { proto = 6; const d = words(p.l4), f = FLAG[p.l4.flags] || 16, first = p.l4.flags === 'SYN' || p.l4.flags === 'SYN-ACK'; b = [...u16(p.l4.sport), ...u16(p.l4.dport), ...u32(first ? 1000 : 1001), ...u32(p.l4.flags === 'SYN' ? 0 : 1001), 0x50, f, 0xff, 0xff, 0, 0, 0, 0, ...d]; const x = sum([...fake(6), ...b]); b[16] = x >> 8; b[17] = x & 255; }
-  if (s) return [0x60, 0, 0, 0, ...u16(b.length), proto, p.ttl & 255, ...src, ...dst, ...b]; const h = [0x45, 0, ...u16(b.length + 20), 0, 0, 0x40, 0, p.ttl & 255, proto, 0, 0, ...src, ...dst], x = sum(h); h[10] = x >> 8; h[11] = x & 255; return [...h, ...b];
+  if (s) return [0x60 | (p.dscp || 0) >> 2, ((p.dscp || 0) & 3) << 6, 0, 0, ...u16(b.length), proto, p.ttl & 255, ...src, ...dst, ...b]; const h = [0x45, (p.dscp || 0) << 2, ...u16(b.length + 20), 0, 0, 0x40, 0, p.ttl & 255, proto, 0, 0, ...src, ...dst], x = sum(h); h[10] = x >> 8; h[11] = x & 255; return [...h, ...b];
 }
 function nd(a, smac) { const ask = a.op === 'request', b = [ask ? 135 : 136, 0, 0, 0, ask ? 0 : 0x60, 0, 0, 0, ...v6(ask ? a.tip : a.sip), ask ? 1 : 2, 1, ...mac(a.smac)], src = v6(a.sip), dst = ask ? [0xff, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0xff, ...v6(a.tip).slice(13)] : v6(a.tip), x = sum([...src, ...dst, ...u32(b.length), 0, 0, 0, 58, ...b]); b[2] = x >> 8; b[3] = x & 255; return [0x60, 0, 0, 0, ...u16(b.length), 58, 255, ...src, ...dst, ...b]; }
 /** One frame as bytes, with its VLAN tag */

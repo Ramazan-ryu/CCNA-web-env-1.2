@@ -66,7 +66,7 @@ const KINDS = {
   hub:      { label: 'Hub', prefix: 'Hub', ports: range(8, i => ['Port' + i, 'eth']) },
 };
 const HOSTS = ['wlc', 'printer', 'pc', 'laptop', 'server', 'phone', 'iot', 'ipphone'], isHost = d => HOSTS.includes(d.kind);
-const SERVE = { 53: 1, 67: 0, 69: 1, 514: 1, 1812: 1, 5246: 1 }; // UDP services a computer can offer
+const SERVE = { 123: 1, 161: 1, 162: 1, 53: 1, 67: 0, 69: 1, 514: 1, 1812: 1, 5246: 1 }; // UDP services a computer can offer
 const isSwitch = d => d.kind === 'switch' || d.kind === 'l3switch';
 const isIos = d => d.kind === 'router' || isSwitch(d);
 const short = n => n.replace('Tunnel', 'Tu').replace('Management', 'Ma').replace('TenGigabitEthernet', 'Te').replace('GigabitEthernet', 'Gi').replace('FastEthernet', 'Fa').replace('Ethernet', 'Et').replace('Serial', 'Se').replace('Loopback', 'Lo').replace('Vlan', 'Vl').replace('Port-channel', 'Po');
@@ -86,7 +86,7 @@ const newRt = () => ({ mac: new Map(), arp: new Map(), nat: [], bind: new Map(),
 /** Where packets for nowhere go: a route to Null0 drops them */
 const NULL0 = { name: 'Null0', kind: 'null', up: true, ip: null, v6: [], members: [], hsrp: {} };
 /** Parts that live in other files (routing.js, vpn.js, asa.js) put themselves here */
-export const HOOK = { igp: [], bgp: null, tunnels: null, far: null, wrap: null, unwrap: null, ike: null, clear: null, asa: null, mac: null };
+export const HOOK = { igp: [], bgp: null, tunnels: null, far: null, wrap: null, unwrap: null, ike: null, clear: null, asa: null, mac: null, load: null, mark: null, queue: null, udp: {}, trap: null };
 class Net {
   constructor() {
     this.devs = new Map(); this.links = []; this.notes = []; this.log = []; this.queue = [];
@@ -147,9 +147,9 @@ class Net {
   power(d, on) { d.on = on; if (!on) d.rt = newRt(); this.changed(); }
   changed() { if (this.batch) return; this.recompute(); if (this.onChange) this.onChange(); }
   quietly(fn) { this.batch++; try { fn(); } finally { this.batch--; } this.changed(); }
-  syslog(d, msg) { if (!d.on) return; const t = new Date().toTimeString().slice(0, 8); d.rt.log.push('*' + t + ': ' + msg); if (d.rt.log.length > 200) d.rt.log.shift(); if (this.onSyslog && !this.batch) this.onSyslog(d, msg); if (isIos(d) && this.outbox.length < 100) for (const x of d.c.misc) { const m = /^logging (?:host )?(\d+\.\d+\.\d+\.\d+)$/.exec(x); if (m) this.outbox.push([d, m[1], msg]); } }
+  syslog(d, msg) { if (!d.on) return; const t = this.clock(d).toTimeString().slice(0, 8); if (HOOK.trap && isIos(d)) HOOK.trap(this, d, msg); d.rt.log.push('*' + t + ': ' + msg); if (d.rt.log.length > 200) d.rt.log.shift(); if (this.onSyslog && !this.batch) this.onSyslog(d, msg); if (isIos(d) && this.outbox.length < 100) for (const x of d.c.misc) { const m = /^logging (?:host )?(\d+\.\d+\.\d+\.\d+)$/.exec(x); if (m) this.outbox.push([d, m[1], msg]); } }
   /** Log messages leave once the network has settled. Messages about sending messages are not sent, or it would never end. */
-  post() { if (this.posting) return; this.posting = true; const l = this.outbox.splice(0); for (const [d, ip, m] of l) if (this.devs.has(d.id) && d.on) this.udp(d, ip, 514, { syslog: m }); this.outbox.length = 0; this.posting = false; }
+  post() { if (this.posting) return; this.posting = true; const l = this.outbox.splice(0); for (const [d, ip, m, trap] of l) if (this.devs.has(d.id) && d.on) this.udp(d, ip, trap ? 162 : 514, trap || { syslog: m }); this.outbox.length = 0; this.posting = false; }
 
   /* ---------- control plane ---------- */
   recompute() {
@@ -168,7 +168,7 @@ class Net {
       else if (i.kind === 'sub') { const p = d.ifs[i.name.split('.')[0]]; i.up = d.on && !i.shutdown && !!p && p.up && !p.shutdown; }
     }
     this.hsrp(all);
-    this.routes(all);
+    this.routes(all); if (HOOK.load) HOOK.load(this, all);
     const sig = JSON.stringify(all.map(d => [d.id, d.on, Object.values(d.ifs).filter(i => i.up).map(i => [i.name, i.ip, i.len, i.l2, i.trunk, i.sw.access, i.sw.native, i.sw.allowed, i.sw.voice, i.v6, i.encap]), Object.entries(d.rt.stp).map(([v, s]) => [v, Object.entries(s.ports).map(([n, p]) => n + p.state)]), Object.entries(d.rt.hsrp).map(([k, h]) => k + h.state)]));
     if (sig !== this.sig) { this.sig = sig; for (const d of all) { d.rt.mac.clear(); d.rt.arp.clear(); } }
     for (const d of all) if (isIos(d) && d.on) {
@@ -194,13 +194,13 @@ class Net {
     }
   }
   /** Follows the routing tables from one device to an address. Returns the device that owns it and the number of hops. */
-  walk(d, dst, pkt = null) {
+  walk(d, dst, pkt = null, trail = null) {
     let at = d, from = null; this.dry = true;
     try { for (let n = 0; n < 32; n++) {
       if (at !== d || n) { if (this.isLocal(at, null, dst)) return { d: at, hops: n, i: from }; if (!(isIos(at) ? at.c.ipRouting : at.host && at.host.forward)) return null; } else if (this.isLocal(at, null, dst)) return { d: at, hops: 0, i: null };
       const r = this.route(at, dst); if (!r || ['loop', 'null'].includes(r.ifc.kind)) return null; const nh = r.nh || dst, x = this.neighbors(at, r.ifc).find(x => this.owns(x.d, x.i, nh) || this.hsrpActive(x.d, x.i).some(h => h.ip === nh)); if (!x) return null;
       if (pkt && fam(dst) === 4) { if (at !== d && isIos(at) && (at.asa ? HOOK.asa && !HOOK.asa.pass(this, at, from, r.ifc, pkt) : r.ifc.aclOut && !this.acl(at, r.ifc.aclOut, pkt))) return null; if (isIos(x.d) && !x.d.asa && x.i.aclIn && !this.acl(x.d, x.i.aclIn, pkt)) return null; }
-      at = x.d; from = x.i;
+      if (trail) trail.push({ d: at, l: r.ifc, from }); at = x.d; from = x.i;
     } return null; } finally { this.dry = false; }
   }
   physUp(d, i) {
@@ -579,7 +579,8 @@ class Net {
     d.rt.arp.set(ip, { mac, ifc: l.name, t: Date.now() });
     const p = d.rt.pend.get(ip); if (p) { d.rt.pend.delete(ip); for (const fn of p) fn(mac); }
   }
-  out(d, l, nh, pkt, fail) {
+  out(d, l, nh, pkt, fail, waited = false) {
+    if (HOOK.queue && !waited && (l.spOut || l.load)) { const q = HOOK.queue(this, d, l, pkt, null); if (q.why) return this.drop(d, q.why, pkt); pkt = q.p; if (q.ms >= .25) return this.at(Math.round(q.ms * 4), () => this.out(d, l, nh, pkt, fail, true)); }
     const f = fam(pkt.dst), type = f === 4 ? 'ipv4' : 'ipv6';
     if (l.kind === 'serial') return this.l3Tx(d, l, '*', type, pkt);
     if (l.kind === 'loop' || l.kind === 'null') return; if ((l.kind === 'tun' || l.cmap) && HOOK.wrap && !pkt.sealed && HOOK.wrap(this, d, l, pkt, fail)) return;
@@ -617,7 +618,7 @@ class Net {
     const back = opened || v4 && d.rt.sess.size > 0 && this.session(d, l.nat === 'outside' ? this.natIn(d, pkt) : pkt);
     if (isIos(d) && l.aclIn && v4 && !back && !this.checked(d, l, l.aclIn, pkt)) { this.drop(d, `Access list ${l.aclIn} inbound on ${short(l.name)} denied ${pkt.src} to ${pkt.dst}`, pkt); return this.icmpErr(d, l, pkt, 'prohibited'); }
     if (isIos(d) && l.acl6In && !v4 && !this.acl6(d, l.acl6In, pkt)) { this.drop(d, `IPv6 access list ${l.acl6In} inbound on ${short(l.name)} denied ${pkt.src} to ${pkt.dst}`, pkt); return this.icmpErr(d, l, pkt, 'prohibited'); }
-    if (l.nat === 'outside') pkt = this.natIn(d, pkt); if (l.insIn && v4 && !back) this.remember(d, l.insIn, pkt);
+    if (l.spIn && HOOK.mark) { pkt = HOOK.mark(this, d, l, pkt); if (!pkt) return; } if (l.nat === 'outside') pkt = this.natIn(d, pkt); if (l.insIn && v4 && !back) this.remember(d, l.insIn, pkt);
     if (this.isLocal(d, l, pkt.dst)) return this.localIn(d, l, pkt);
     const v6 = fam(pkt.dst) === 6;
     if (!(isIos(d) && (v6 ? d.c.v6Routing : d.c.ipRouting)) && !(d.host && d.host.forward && !v6)) { if (pkt.dst !== '255.255.255.255' && isIos(d)) this.drop(d, `${d.name} is not routing${v6 ? ' IPv6 (ipv6 unicast-routing is off)' : ''}`, pkt); return; }
@@ -710,13 +711,13 @@ class Net {
       const port = p.l4 && p.l4.dport, stop = p.proto === 'icmp' ? p.icmp.type === 'echo' && !w.ping : p.proto === 'tcp' ? p.l4.flags === 'SYN' && !w.ports.includes(port) : p.proto === 'udp' && SERVE[port] && !w.ports.includes(port); if (stop) return this.drop(d, `The firewall on ${d.name} blocked ${p.proto === 'icmp' ? 'a ping' : `${p.proto.toUpperCase()} port ${port}`} from ${p.src}`, p);
     }
     if (p.proto === 'icmp') {
-      if (p.icmp.type === 'echo') { if (p.dst === '255.255.255.255') return; const rp = { src: p.dst, dst: p.src, proto: 'icmp', icmp: { type: 'echo-reply', id: p.icmp.id, seq: p.icmp.seq } }; if (l && l.ip && p.dst === bcast(l.ip, l.len) && l.len < 31) rp.src = l.ip; this.sendIp(d, rp); return; }
+      if (p.icmp.type === 'echo') { if (p.dst === '255.255.255.255') return; const rp = { src: p.dst, dst: p.src, proto: 'icmp', icmp: { type: 'echo-reply', id: p.icmp.id, seq: p.icmp.seq }, ...(p.dscp ? { dscp: p.dscp } : {}) }; if (l && l.ip && p.dst === bcast(l.ip, l.len) && l.len < 31) rp.src = l.ip; this.sendIp(d, rp); return; }
       return this.wake(d, l, p);
     }
     if (['gre', 'esp'].includes(p.proto)) return HOOK.unwrap && isIos(d) ? HOOK.unwrap(this, d, l, p) : undefined;
     if (p.proto === 'udp') {
       if (isIos(d) && HOOK.ike && p.l4.dport === 500) return HOOK.ike(this, d, l, p); if (isIos(d) && HOOK.unwrap && p.l4.dport === 4500 && p.l4.data && p.l4.data.esp) return HOOK.unwrap(this, d, l, { ...p, proto: 'esp', esp: p.l4.data.esp });
-      if (p.l4.dport === 67) return this.dhcpServer(d, l, p);
+      if (p.l4.dport === 67) return this.dhcpServer(d, l, p); if (HOOK.udp[p.l4.dport] && HOOK.udp[p.l4.dport](this, d, l, p)) return;
       if (p.l4.dport === 53 && d.host && d.host.svc.dns) {
         const rec = d.host.records.find(r => r.name.toLowerCase() === p.l4.data.q.toLowerCase());
         return this.sendIp(d, { src: p.dst, dst: p.src, proto: 'udp', l4: { sport: 53, dport: p.l4.sport, data: { dns: 'response', q: p.l4.data.q, a: rec ? rec.ip : null } } });
@@ -810,7 +811,7 @@ class Net {
       this.flow++; const id = (++this.seq % 60000) + 1024, t0 = this.now; let r = null;
       const w = { d, match: p => p.proto === 'icmp' && (p.icmp.orig ? p.icmp.orig.id === id : p.icmp.id === id && p.icmp.type === 'echo-reply'), fn: p => { if (!r) r = { ok: p.icmp.type === 'echo-reply', type: p.icmp.type, from: p.src, ttl: p.ttl, ms: this.now - t0 }; } };
       this.waiters.push(w);
-      const sent = d.on && this.sendIp(d, { src: o.src || null, dst, ttl: o.ttl, proto: 'icmp', icmp: { type: 'echo', id, seq: k + 1 } });
+      const sent = d.on && this.sendIp(d, { src: o.src || null, dst, ttl: o.ttl, proto: 'icmp', icmp: { type: 'echo', id, seq: k + 1 }, ...(o.dscp ? { dscp: o.dscp } : {}) });
       if (sent) this.run(); this.waiters.splice(this.waiters.indexOf(w), 1);
       res.push(r || { ok: false, type: sent ? 'timeout' : 'no-route' });
     }
@@ -824,7 +825,7 @@ class Net {
   /** Quality of a cable: delay and jitter in milliseconds, loss in percent, off = unplugged for now */
   quality(id, q) { const l = this.links.find(l => l.id === id); if (!l) return; const was = !!(l.q && l.q.off); l.q = q && (q.delay || q.jitter || q.loss || q.off) ? q : null; const all = this.links.filter(l => l.q); this.lag = all.reduce((n, l) => n + ((l.q.delay || 0) + (l.q.jitter || 0)) * 8, 0); this.lossy = all.some(l => l.q.loss); if (was !== !!(l.q && l.q.off)) this.changed(); }
   /* real programs send again when nothing comes back */
-  again(fn, silent) { let r = fn(); for (let k = 0; this.lossy && k < 4 && silent(r); k++) r = fn(); return r; }
+  again(fn, silent) { let r = fn(); for (let k = 0; (this.lossy || this.qloss) && k < 4 && silent(r); k++) r = fn(); return r; }
   tcp(d, dst, port, req) { return this.again(() => this.tcpOnce(d, dst, port, req), r => r.state === 'timeout' || (req && r.state === 'open' && !r.res)); }
   tcpOnce(d, dst, port, req) {
     this.flow++; const sport = 49152 + (++this.seq % 16000); let state = 'timeout', dev = null, res = null;
@@ -859,11 +860,11 @@ function describe(f) {
     const l = p.l4, x = l.data || {};
     if (x.op) { proto = 'DHCP'; info = x.type[0] + x.type.slice(1).toLowerCase() + (x.ip ? ` ${x.ip}` : '') + (x.giaddr ? ` via relay ${x.giaddr}` : ''); }
     else if (x.tftp || x.syslog || x.radius || x.capwap) { proto = x.tftp ? 'TFTP' : x.syslog ? 'SYSLOG' : x.radius ? 'RADIUS' : 'CAPWAP'; info = x.tftp ? `${x.tftp} ${x.name || ''}` : x.syslog || x.radius || x.capwap; }
-    else if (x.ike) { proto = 'ISAKMP'; info = x.text || x.ike; } else if (x.esp) { proto = 'ESP'; info = `Encrypted, inside UDP 4500, SPI 0x${x.esp.spi.toString(16).toUpperCase()}`; }
+    else if (x.ntp) { proto = 'NTP'; info = x.ntp === 'query' ? 'Client asks for the time' : `Server answers, stratum ${x.stratum}`; } else if (x.snmp) { proto = 'SNMP'; info = x.snmp === 'trap' ? 'Trap ' + x.trap : x.snmp === 'reply' ? (x.err || `Answer with ${x.list.length} values`) : `${x.snmp} ${x.oid || ''}`; } else if (x.ike) { proto = 'ISAKMP'; info = x.text || x.ike; } else if (x.esp) { proto = 'ESP'; info = `Encrypted, inside UDP 4500, SPI 0x${x.esp.spi.toString(16).toUpperCase()}`; }
     else if (x.dns) { proto = 'DNS'; info = x.dns === 'query' ? `Query A ${x.q}` : `Response ${x.q} is ${x.a || 'not found'}`; }
     else { if (x.req || x.res) proto = { 80: 'HTTP', 443: 'HTTPS', 22: 'SSH', 23: 'Telnet', 2000: 'SCCP', 1883: 'IoT', 25: 'SMTP', 110: 'POP3', 49: 'TACACS+', 9100: 'PRINT' }[x.req ? l.dport : l.sport] || proto; info = `${l.sport} > ${l.dport} [${l.flags || ''}]` + (typeof x.req === 'string' ? ' ' + x.req : x.res && x.res.status ? ' 200 OK' : ''); }
   }
-  return { proto, src: p.src, dst: p.dst, info };
+  if (p.dscp) info += ` DSCP ${p.dscp === 46 ? 'EF' : p.dscp}`; return { proto, src: p.src, dst: p.dst, info };
 }
 
 export { Net, IP, NULL0, KINDS, isHost, isSwitch, isIos, short, BW, describe, newSw };
