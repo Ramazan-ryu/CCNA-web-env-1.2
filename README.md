@@ -30,9 +30,15 @@ To build your own, add devices from the left, connect them with **Cable**, then 
 - **Server programs:** open the desktop of a computer or server for a network test, remote login, files, Syslog, firewall and mail. **Services** has web, DNS, DHCP, TFTP, Syslog, mail, RADIUS/TACACS+ and IoT.
 - **Access control:** standard, extended, named and IPv6 access lists, lists on switch ports, VLAN access maps, port security, DHCP snooping, ARP inspection, and logins checked by a RADIUS or TACACS+ server (`aaa new-model`).
 - **Wi-Fi controller (WLC):** give it an address, add networks, then set **Managed by** on each access point. A network can be open, use one password, or check users by RADIUS, and can have its own VLAN. The access point puts clients straight into that VLAN, so its switch port must be a trunk.
-- **Wi-Fi:** add an access point, then choose its network on a laptop, smartphone or IoT device. The circle shows the range. A device outside it loses the connection.
+- **Wi-Fi:** add an access point, then choose its network on a laptop, smartphone or IoT device. The outline shows the range. A device outside it loses the connection.
+- **Walls:** add **Wall** or **Room** from the bottom of the list and choose the material, from plasterboard to metal. The outline of an access point shrinks behind it. The panel of a laptop shows signal, channel, speed, loss and who disturbs it. A microwave oven disturbs 2.4 GHz, so channel 36 helps. Try the starter **Wi-Fi with walls and interference**.
+- **Cisco ASA:** its command line has named interfaces, security levels, objects, NAT, access groups and `packet-tracer`. The `enable` password is empty. The plain **Firewall** has windows and router commands instead.
+- **Controller command line:** select the controller and press **Open terminal**. It takes commands such as `show wlan summary` and `config wlan create`.
+- **802.1X:** give the computer a user under **Sign-in at the switch port**, add the same user to the RADIUS service, and set `authentication port-control auto` on the port. `vlan20` after a user puts the computer into VLAN 20.
+- **Real Linux:** open it on the desktop of a computer or server. A real kernel 6.8 with BusyBox starts in your browser in a few seconds, and its network card is connected to your lab: `ping`, `traceroute`, `nslookup`, `wget` and `telnet` go through your cables. At most two run at once. Files are lost when you turn it off, and other devices cannot open connections to it. It has no package manager.
+- **Call a person:** a real call to somebody on another computer. One presses **Start a call** and sends the code by any messenger, the other pastes it and sends a code back. Sound and text go directly between the two browsers, encrypted. The code contains your IP address, and a public address service (Google or Cloudflare) is asked for it. Some company and mobile networks block direct connections; then the call fails and says so.
 - **IP phones:** the router needs DHCP with `option 150` and `telephony-service`; the phone's panel shows the commands. A PC can be connected behind the phone, with a voice VLAN on the switch.
-- **IoT:** turn on the IoT service on a server, enter its address on each device, then open **My devices** on a computer or smartphone. **Automation** there makes rules such as "motion turns on the lamp". There are 32 kinds, from lamps to flood sensors.
+- **IoT:** turn on the IoT service on a server, enter its address on each device, then open **My devices** on a computer or smartphone. **Automation** there makes rules such as "motion turns on the lamp". There are 33 kinds, from lamps to flood sensors.
 - **Surroundings:** set temperature, light, smoke, wind and the time of day. Sensors read them, and heaters, windows and sprinklers change them. Try the **Smart home** starter.
 - **Simulation:** press **Simulation**, choose two devices and **Send**. The packet travels along the cables, one step at a time, and each step shows its layers.
 - **Selecting:** drag over an empty place to select several devices. The bar that appears aligns, spaces, colours, copies, groups into a zone or deletes them. Hold Space or use the hand to move the view. Ctrl+A, C, V, D and G work too.
@@ -40,11 +46,18 @@ To build your own, add devices from the left, connect them with **Cable**, then 
 - **Cables:** select one to add delay, jitter or loss, to unplug it for a while, or to record its traffic as a `.pcap` file for Wireshark.
 - **More > Exercise goals** checks what must work and shows a score. **More > Saved versions** keeps the last 10 states of a lab.
 - **Other devices:** printer, tablet, an Internet provider with its own web pages, and a phone and chat program on every computer.
-- **Calls:** phones ring. During a call, type a sentence and the browser reads it aloud, or hold the microphone button and hear your recording. Everything happens in your own browser, and nothing is sent anywhere.
+- **Calls inside a lab:** phones ring. During a call, type a sentence and the browser reads it aloud, or hold the microphone button and hear your recording. Everything happens in your own browser, and nothing is sent anywhere.
 
-**Simulated:** VLANs, trunks, spanning tree, EtherChannel, port security, static routes, OSPF, HSRP, DHCP, NAT, access lists, SSH and Telnet between devices, IPv6 addresses and static routes, DNS and web servers, IP telephony with calls and sound, Wi-Fi with a password and range, a stateful firewall (`ip inspect`), IoT devices with rules and surroundings, cable quality, and printing. **More > Packet list** shows where a packet was dropped and why.
+**Simulated:** VLANs, trunks, spanning tree, EtherChannel, port security, static routes, RIP, EIGRP, OSPF, OSPFv3, BGP, HSRP, GRE and IPsec tunnels, 802.1X, DHCP, NAT, access lists with time ranges, MAC access lists, SSH and Telnet between devices, DNS and web servers, IP telephony with calls and sound, Wi-Fi with range, walls, channels and interference, a stateful firewall (`ip inspect`), a Cisco ASA style firewall, a controller command line, IoT devices with rules and surroundings, cable quality, and printing. **More > Packet list** shows where a packet was dropped and why.
 
-**Not simulated:** RIP, EIGRP, BGP, OSPFv3, VPN, QoS, NTP, SNMP, programmable boards, the physical view of rooms and racks, working together on one lab, 802.1X on cable ports, MAC access lists, time ranges, the command line of a Wi-Fi controller, walls and radio interference, calls between two people on different computers, and anything on Linux or Windows other than network commands and the listed apps. On the command line a firewall works like a router, not like a Cisco ASA. The simulator is original code and contains no Cisco software.
+**Limits of these parts:**
+
+- BGP carries IPv4 only. EIGRP has no IPv6 mode. Routing protocols find their result at once, without visible hello packets and timers.
+- IPsec uses IKE version 1 with a shared key: site to site, through crypto maps or tunnel interfaces. There is no remote access VPN, DMVPN or IKEv2.
+- The ASA has no contexts, failover, inspection of web content or ASDM. The controller command line covers networks, interfaces, access points, clients and RADIUS.
+- The Windows computer is an imitation: command line, PowerShell basics, files, processes and services. Windows itself may not be distributed. For Linux there is an imitation and a real system.
+
+**Not simulated:** QoS, NTP, SNMP, programmable boards, the physical view of rooms and racks, and working together on one lab. The simulator is original code and contains no Cisco software, because Cisco does not allow it to be distributed.
 
 ## Import and export
 
@@ -63,7 +76,7 @@ Cisco encrypts `.pkt` and does not publish the format, so this app does not touc
 - **From Packet Tracer:** choose **Import lab** and pick the `.pkt`. The page shows the steps: open it in Packet Tracer, **Extensions > Builder Code Editor > Export > Copy**, paste the code here. The code is read, never run.
 - **To Packet Tracer:** choose **Export > Cisco Packet Tracer (.pkt)**, copy the code, then in Packet Tracer **Builder Code Editor > Paste > Run** and **File > Save As**.
 
-Devices this simulator does not know are listed as not imported. Wi-Fi settings, extra network cards, fiber modules, and DNS and DHCP services on a server have to be set by hand in Packet Tracer; the export lists them. The generated code was run through the extension's real source with an imitation of Packet Tracer, not yet in Packet Tracer itself. After **Run**, the code checks itself and shows a message: `OK: 5 devices, 4 cables`, or a list of what is missing. Firewall protection uses `ip inspect`, which on a 2911 needs the `securityk9` license.
+Devices this simulator does not know are listed as not imported. Wi-Fi settings, extra network cards, fiber modules, and DNS and DHCP services on a server have to be set by hand in Packet Tracer; the export lists them. A Cisco ASA arrives as a 5506-X with its cables and without its configuration, because the extension only configures IOS devices: copy it from `show running-config`. Walls stay behind. The generated code was run through the extension's real source with an imitation of Packet Tracer, not yet in Packet Tracer itself. After **Run**, the code checks itself and shows a message: `OK: 5 devices, 4 cables`, or a list of what is missing. Firewall protection uses `ip inspect`, which on a 2911 needs the `securityk9` license.
 
 Exported files contain no device images; install those in the target program.
 
@@ -111,6 +124,7 @@ For other people to reach it, use HTTPS: see [deployment](docs/DEPLOYMENT.md).
 ## Documents
 
 - [Research: EVE-NG, GNS3 and Packet Tracer, and what this site took from them (in Russian)](docs/RESEARCH.md)
+- [How the small Linux is built](linux/build.sh), and [its licences](web/vm/LICENSES.txt)
 - [Architecture, verified integration method, phased plan](docs/ARCHITECTURE.md)
 - [Where images may come from, and how to practise with real Cisco IOS](docs/IMAGES.md)
 - [Host requirements, ports, TLS, backup, first check](docs/DEPLOYMENT.md)

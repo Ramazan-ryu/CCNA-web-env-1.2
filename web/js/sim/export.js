@@ -21,8 +21,16 @@ function plain(T) {
 }
 /* real devices take only plain letters in their notes */
 const IOSISH = n => typeof n.config === 'string' && ['router', 'switch', 'firewall'].includes(n.role);
+const isAsav = n => n.role === 'firewall' && n.sim && n.sim.asa, move = (T, ids, by) => T.links.map(l => { const e = x => ids.has(x.node) ? { ...x, port: x.port + by } : x; return l.kind === 'ethernet' ? { ...l, a: e(l.a), b: e(l.b) } : l; });
+/* a virtual ASA has its management port first, so every other port moves on by one */
+const mgmt = T => { const ids = new Set(T.nodes.filter(isAsav).map(n => n.id)); return ids.size ? { ...T, links: move(T, ids, 1), nodes: T.nodes.map(n => ids.has(n.id) ? { ...n, ethernet: Math.min(32, (n.ethernet ?? 4) + 1) } : n) } : T; };
+/** A lab from another program for the simulator: a virtual ASA becomes a simulated one */
+export function fromImport(T) {
+  const asa = T.nodes.filter(n => n.role === 'firewall' && !n.sim && (/asa/i.test(`${n.template || ''} ${n.type || ''}`) || /^ nameif /m.test(n.config || ''))), ids = new Set(asa.filter(n => !T.links.some(l => l.kind === 'ethernet' && [l.a, l.b].some(e => e.node === n.id && e.port === 0))).map(n => n.id));
+  return asa.length ? { ...T, links: move(T, ids, -1), nodes: T.nodes.map(n => asa.includes(n) ? { ...n, template: null, type: null, image: null, ethernet: Math.max(1, (n.ethernet ?? 4) - (ids.has(n.id) ? 1 : 0)), sim: { startup: null, asa: true } } : n) } : T;
+}
 export function forExport(kind, topology) {
-  if (kind === 'json') return topology; topology = { ...topology, nodes: topology.nodes.map(n => IOSISH(n) ? { ...n, config: n.config.replace(/^( *(?:description|remark|banner)\b.*)$/gm, l => l.replace(/[^\x20-\x7e]/g, '?')) } : n) }; if (!['pt', 'ptb'].includes(kind)) topology = plain(usual(topology)); const cml = kind === 'cml', eve = kind === 'eve' || kind === 'unl';
+  if (kind === 'json') return topology; topology = { ...topology, nodes: topology.nodes.map(n => IOSISH(n) ? { ...n, config: n.config.replace(/^( *(?:description|remark|banner)\b.*)$/gm, l => l.replace(/[^\x20-\x7e]/g, '?')) } : n) }; if (!['pt', 'ptb'].includes(kind)) topology = mgmt(plain(usual(topology))); const cml = kind === 'cml', eve = kind === 'eve' || kind === 'unl';
   return { ...topology, nodes: topology.nodes.map(n => {
     const s = n.sim; if (!s) return n; const used = topology.links.flatMap(l => [l.a, l.b]).filter(e => e.node === n.id).length;
     if (HOST(n.role)) {
@@ -30,7 +38,7 @@ export function forExport(kind, topology) {
       if (cml) return { ...n, config: `# this is a shell script which will be sourced at boot\nhostname ${n.name}\n# configurable user account\nUSERNAME=cisco\nPASSWORD=cisco\n${dhcp ? 'udhcpc -i eth0\n' : `ifconfig eth0 ${s.ip} netmask ${IP.mask(s.len)} up\n${s.gw ? `route add default gw ${s.gw}\n` : ''}${s.dns ? `echo "nameserver ${s.dns}" > /etc/resolv.conf\n` : ''}`}` };
       return n.role === 'pc' && kind !== 'pt' ? { ...n, config: `set pcname ${n.name}\n${dhcp ? 'ip dhcp\n' : `ip ${s.ip}/${s.len}${s.gw ? ' ' + s.gw : ''}\n${s.dns ? `ip dns ${s.dns}\n` : ''}`}` } : n;
     }
-    const role = n.role === 'firewall' ? 'router' : n.role; /* a simulated firewall is configured like a router */ if (!n.config) return { ...n, role };
+    if (s.asa && kind !== 'pt') return n; const role = n.role === 'firewall' ? 'router' : n.role; /* the simple firewall is configured like a router */ if (!n.config) return { ...n, role };
     const from = simPorts(n, topology.links), last = Math.max(3, ...topology.links.flatMap(l => [l.a, l.b]).filter(e => e.node === n.id).map(e => from.findIndex(p => p.id === e.port))), count = eve ? Math.max(n.ethernet ?? 4, last + 1) : cml ? Math.ceil((last + 1) / 4) * 4 : 99;
     const map = new Map(); from.forEach((p, i) => { if (p.kind === 'serial') { if (n.type || kind === 'pt') map.set(p.name, p.name); } else if (eve && n.template) map.set(p.name, p.name); else if (i < count) map.set(p.name, cml ? `Ethernet${i >> 2}/${i & 3}` : eve && role === 'switch' ? `GigabitEthernet${i >> 2}/${i & 3}` : p.name); });
     let c = n.config.split(/^!$/m).filter(b => { const m = /^\s*interface (\S+)/.exec(b); PHY.lastIndex = 0; const p = m && PHY.exec(m[1]); return !p || map.has(p[0]); }).join('!').replace(PHY, x => map.get(x) || x);

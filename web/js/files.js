@@ -1,8 +1,8 @@
 /** Import and export in the page. Files are converted here, so the public site and the full app behave the same. */
-import { h, api, btn, dialog, save, toast, oops } from './dom.js';
+import { STATIC, h, api, btn, dialog, save, toast, oops } from './dom.js';
 import { fromScript, toScript } from './ptscript.js';
 import { t } from './i18n.js';
-import { forExport } from './sim/export.js';
+import { forExport, fromImport } from './sim/export.js';
 import { EXPORTS, read, write, domTree, slug } from './formats.js';
 
 export const ACCEPT = '.unl,.zip,.gns3,.gns3project,.gns3p,.yaml,.yml,.json,.xml,.pkt,.pka,.js,.txt';
@@ -11,8 +11,9 @@ const tools = async () => ({ yaml: await import('../vendor/yaml/dist/js-yaml.mjs
 /** Reads a file and stores it as a new lab. Returns its id, or null when the person gave up. */
 export async function importFile(file) {
   if (/\.pk[ta]$/i.test(file.name)) return fromPacketTracer(file.name);
-  const b = new Uint8Array(await file.arrayBuffer()), text = /\.(js|txt)$/i.test(file.name) ? new TextDecoder().decode(b) : ''; return add(/\baddDevice\s*\(/.test(text) ? { ...fromScript(text), name: file.name.replace(/\.\w+$/, '') } : await read(file.name, b, await tools()), file);
+  const b = new Uint8Array(await file.arrayBuffer()), text = /\.(js|txt)$/i.test(file.name) ? new TextDecoder().decode(b) : ''; return add(/\baddDevice\s*\(/.test(text) ? { ...fromScript(text), name: file.name.replace(/\.\w+$/, '') } : foreign(await read(file.name, b, await tools())), file);
 }
+const foreign = r => STATIC ? { ...r, topology: fromImport(r.topology) } : r;
 async function add(r, file) {
   const name = String(r.name).replace(/[^\p{L}\p{N} ._()-]/gu, ' ').trim().slice(0, 80) || file.name.replace(/[^\p{L}\p{N} ._()-]/gu, ' ').slice(0, 80);
   const o = await api('POST', '/labs', { name, description: r.description, topology: r.topology }), short = l => l.slice(0, 8).join(', ') + (l.length > 8 ? ' …' : '');

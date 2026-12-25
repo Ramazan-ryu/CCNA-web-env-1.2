@@ -6,10 +6,12 @@ import { controller } from './simwlc.js';
 import * as apps from './simapps.js';
 import { printer } from './simapps.js';
 import { RADIO, THING, isAct } from './sim/sim.js';
+import { stopAll } from './vm.js';
+import { hangup } from './people.js';
 import * as sound from './simsound.js';
 import { addresses, services, wifi, thingState } from './simpanel.js';
 
-const PC = ['ip', 'term', 'web', 'test', 'remote', 'files', 'mail', 'print', 'softphone', 'traffic', 'stats', 'guard', 'iot', 'serial'], APPS = { pc: PC, laptop: PC, server: ['ip', 'term', 'svc', 'web', 'test', 'remote', 'files', 'logs', 'guard', 'mail', 'print', 'traffic', 'stats', 'iot', 'serial'], phone: ['softphone', 'chat', 'web', 'mail', 'iot', 'ip', 'test', 'print', 'stats'] }, appsOf = n => [...(RADIO(n) ? ['wifi'] : []), ...APPS[n.role]], WIN = ['firewall', 'wlc'], SOLO = ['ipphone', 'firewall', 'wlc', 'printer'], IC = { print: 'printer', softphone: 'phone', chat: 'chat', traffic: 'traffic', stats: 'stats', test: 'pulse', remote: 'remote', files: 'folder', logs: 'text', guard: 'firewall', mail: 'mail', ip: 'net', term: 'terminal', web: 'globe', iot: 'lamp', serial: 'cable', wifi: 'wifi', svc: 'gear' };
+const PC = ['ip', 'term', 'vm', 'web', 'test', 'remote', 'files', 'mail', 'print', 'softphone', 'people', 'traffic', 'stats', 'guard', 'iot', 'serial'], APPS = { pc: PC, laptop: PC, server: ['ip', 'term', 'vm', 'svc', 'web', 'test', 'remote', 'files', 'logs', 'guard', 'mail', 'print', 'traffic', 'stats', 'iot', 'serial'], phone: ['softphone', 'chat', 'people', 'web', 'mail', 'iot', 'ip', 'test', 'print', 'stats'] }, appsOf = n => [...(RADIO(n) ? ['wifi'] : []), ...APPS[n.role]], WIN = ['firewall', 'wlc'], SOLO = ['ipphone', 'firewall', 'wlc', 'printer'], IC = { vm: 'tux', people: 'people', print: 'printer', softphone: 'phone', chat: 'chat', traffic: 'traffic', stats: 'stats', test: 'pulse', remote: 'remote', files: 'folder', logs: 'text', guard: 'firewall', mail: 'mail', ip: 'net', term: 'terminal', web: 'globe', iot: 'lamp', serial: 'cable', wifi: 'wifi', svc: 'gear' };
 export class Desk {
   /** @param on { node(id), terminal(node), serial(node) } what a window can ask the editor for */
   constructor(root, sim, on) { Object.assign(this, { root, sim, on, wins: new Map(), last: new Map() }); }
@@ -25,12 +27,12 @@ export class Desk {
   refresh() { whenIdle(this, () => this.update()); }
   update() { this.sounds(); for (const w of this.wins.values()) { const n = this.on.node(w.id), f = document.activeElement; if (!n || !this.sim.dev(w.id).on) this.close(w.id); else if (!(w.el.contains(f) && /INPUT|SELECT|TEXTAREA/.test(f.tagName))) this.draw(w); else w.el.querySelector('.winbar').replaceWith(this.status(this.sim.dev(w.id))); } }
   status(d) { const i = d.ifs.FastEthernet0 || Object.values(d.ifs).find(x => x.up && x.ip) || { up: false }; return h('footer', { class: 'winbar' }, icon(i.up ? 'check' : 'close', 16), h('span', {}, i.up ? i.ip || t('desk.noIp') : t('desk.noLink')), h('time', {}, new Date().toTimeString().slice(0, 5))); }
-  destroy() { sound.stop(); for (const id of [...this.wins.keys()]) this.close(id); }
+  destroy() { sound.stop(); stopAll(); hangup(); for (const id of [...this.wins.keys()]) this.close(id); }
   app(w, a) { const n = this.on.node(w.id); if (a === 'term') return this.on.terminal(n); if (a === 'serial') return this.on.serial(n); w.app = a; this.draw(w); w.el.querySelector('.winbody input, .winbody select, .winbody button')?.focus(); }
   draw(w) {
     const n = this.on.node(w.id), d = this.sim.dev(w.id), r = n.role, os = ['phone', 'ipphone', 'firewall', 'wlc', 'printer'].includes(r) ? r : (n.sim && n.sim.os) || 'linux', keep = w.el.contains(document.activeElement), bar = h('header', { class: 'wintop' }, w.app && !SOLO.includes(r) && btn(t('desk.back'), () => { w.app = null; this.draw(w); }, { ic: 'back', only: true, kind: 'ghost' }), h('b', {}, n.name), h('span', {}, w.app ? t('app2.' + w.app) : ''), btn(t('close'), () => this.close(w.id), { ic: 'close', only: true, kind: 'ghost' }));
     bar.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; const x = e.clientX - w.el.offsetLeft, y = e.clientY - w.el.offsetTop, mv = v => { w.el.style.left = Math.min(innerWidth - 80, Math.max(-200, v.clientX - x)) + 'px'; w.el.style.top = Math.min(innerHeight - 40, Math.max(0, v.clientY - y)) + 'px'; }; bar.setPointerCapture(e.pointerId); bar.addEventListener('pointermove', mv); bar.addEventListener('lostpointercapture', () => bar.removeEventListener('pointermove', mv), { once: true }); });
-    w.el.className = 'win ' + os + (WIN.includes(r) ? ' nav' : ''); const status = this.status(d);
+    w.el.className = 'win ' + os + (WIN.includes(r) ? ' nav' : '') + (w.app === 'vm' ? ' wide' : ''); const status = this.status(d);
     fill(w.el, bar, h('div', { class: 'winbody' + (w.app || SOLO.includes(r) ? '' : ' home') }, r === 'firewall' ? firewall(this, w, n, d) : r === 'wlc' ? controller(this, w, n, d) : r === 'printer' ? printer(this, w, n, d) : r === 'ipphone' ? this.phone(w, n, d) : w.app ? this.page(w, n) : appsOf(n).map(a => h('button', { type: 'button', class: 'appicon', onclick: () => this.app(w, a) }, icon(IC[a], 34), h('span', {}, t('app2.' + a))))), status); if (keep && !w.el.contains(document.activeElement)) w.el.focus();
   }
   page(w, n) { const d = this.sim.dev(w.id), own = Object.hasOwn(apps, w.app) && apps[w.app]; if (own) return own(this, w, n, d); return { ip: () => addresses(this.sim, n, 'w'), wifi: () => wifi(this.sim, n, 'w'), svc: () => services(this.sim, n, 'w'), web: () => this.web(w), iot: () => this.iot(w), softphone: () => this.soft(w, n, d) }[w.app](); }

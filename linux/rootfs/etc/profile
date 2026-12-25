@@ -1,2 +1,2 @@
-export PATH=/sbin:/usr/sbin:/bin:/usr/bin HOME=/root TERM=xterm; cd "$HOME"; export PS1='\u@\h:\w# '; alias ll='ls -la'
-[ -f /tmp/.hi ] || { : > /tmp/.hi; clear; echo "Real Linux $(uname -r) with BusyBox, running in your browser."; echo 'Files are lost when you close this window. "busybox" lists the programs.'; echo; }
+export PATH=/sbin:/usr/sbin:/bin:/usr/bin HOME=/root TERM=xterm; cd "$HOME"; [ -f /etc/size ] && stty rows "$(cut -dx -f2 /etc/size)" cols "$(cut -dx -f1 /etc/size)"; export PS1='\u@\h:\w# '; alias ll='ls -la'
+[ -f /tmp/.hi ] || { : > /tmp/.hi; clear; echo "Real Linux $(uname -r) with BusyBox, running in your browser."; echo 'Files are lost when you turn it off. "busybox" lists the programs.'; echo; }

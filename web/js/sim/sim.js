@@ -235,9 +235,10 @@ class Shell {
   end() { this.sim.shells.delete(this); this.onEnd(); }
   draw() { const s = this.top; this.line = ''; this.pos = 0; this.h = -1; this.write(s.prompt()); }
   redraw() { const s = this.top; this.write(`\r\x1b[K${s.prompt().split('\n').pop()}${s.secret ? '' : this.line}`); const b = this.line.length - this.pos; if (b && !s.secret) this.write(`\x1b[${b}D`); }
-  notice(m) { const l = this.line, p = this.pos; this.write(`\r\x1b[K${m}\n`); this.line = l; this.pos = p; this.redraw(); }
+  notice(m) { if (this.busy) return this.write(m + '\n'); const l = this.line, p = this.pos; this.write(`\r\x1b[K${m}\n`); this.line = l; this.pos = p; this.redraw(); }
   recall(k) { const H = this.top.history; if (this.top.wait || !H.length) return; this.h = this.h < 0 ? (k < 0 ? H.length - 1 : -1) : this.h + k; if (this.h >= H.length || this.h < 0) { this.h = this.h < 0 && k < 0 ? 0 : -1; } this.line = this.h < 0 ? '' : H[this.h]; this.pos = this.line.length; this.redraw(); }
-  enter() {
+  enter() { this.busy = true; try { this.run(); } finally { this.busy = false; } }
+  run() {
     const s = this.top, l = this.line; this.write('\n'); let out; try { out = s.exec(l); } catch (e) { console.error(e); out = '% Internal error in the simulator.'; } if (s.clear) { s.clear = false; this.write('\x1b[2J\x1b[H'); } if (out) this.write(out + '\n'); this.line = ''; this.pos = 0; if (s.push) { const p = s.push; s.push = null; this.sim.save(); return this.open(p.dev, { remote: true, user: p.user }); } this.sim.save(); if (!this.sim.shells.has(this)) return; if (s.tui) { s.tui.size = this.size; return this.write(s.tui.draw()); } if (s.gui) { const g = s.gui; s.gui = null; this.draw(); return this.sim.onGui(this.home, g); } if (s.done) return this.pop(); this.draw();
   }
   input(data) {

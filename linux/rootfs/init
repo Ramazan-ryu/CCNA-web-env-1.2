@@ -1,5 +1,5 @@
 #!/bin/sh
 mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev 2>/dev/null; mkdir -p /dev/pts /run; mount -t devpts devpts /dev/pts; mount -t tmpfs tmp /tmp; ln -sf /proc/self/fd /dev/fd
-for w in $(cat /proc/cmdline); do case $w in host=*) hostname "${w#host=}"; echo "${w#host=}" > /etc/hostname;; esac; done
+for w in $(cat /proc/cmdline); do case $w in size=*) echo "${w#size=}" > /etc/size;; host=*) hostname "${w#host=}"; echo "${w#host=}" > /etc/hostname;; esac; done
 ip link set lo up; ip link set eth0 up; syslogd; crond; udhcpc -i eth0 -s /etc/udhcpc.sh -b -t 3 -T 1 >/dev/null 2>&1
 exec init

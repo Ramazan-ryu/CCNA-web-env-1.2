@@ -1,0 +1,17 @@
+The small Linux of this website
+
+vmlinuz        Linux kernel 6.8.12, GPL-2.0 (GPL-2.0.txt)
+initrd         BusyBox 1.36.1, GPL-2.0, linked with musl, MIT licence, plus the start-up scripts in linux/rootfs
+seabios.bin    SeaBIOS, LGPL-3.0 (COPYING.LESSER)
+vgabios.bin    SeaVGABIOS, LGPL-3.0 (COPYING.LESSER)
+libv86.mjs, v86.wasm   v86, BSD-2-Clause (vendor/v86/LICENSE)
+
+Source code
+Kernel, BusyBox and musl were built without changes to their code from the source packages of Ubuntu 24.04:
+  busybox_1.36.1-6ubuntu3.1.dsc linux-source-6.8.0_6.8.0-163.163_all.deb musl_1.2.4-2.dsc 
+  https://launchpad.net/ubuntu/+source/linux
+  https://launchpad.net/ubuntu/+source/busybox
+  https://launchpad.net/ubuntu/+source/musl
+The configuration files, the start-up scripts and the script that builds everything:
+  https://github.com/Ramazan-ryu/CCNA-web-env-1.2/tree/main/linux
+SeaBIOS: https://www.seabios.org   v86: https://github.com/copy/v86

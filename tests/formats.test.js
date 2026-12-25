@@ -16,7 +16,7 @@ const shape = t => t.links.map(l => [l.a, l.b].map(e => (t.nodes.find(n => n.id 
 const out = (kind, lab) => write(kind, { ...lab, topology: forExport(kind, lab.topology) }, { yaml });
 
 test('every format keeps devices and cables, for every starter lab', async () => {
-  for (const f of readdirSync('web/starters')) { const lab = { name: f.slice(0, -5), description: 'x', topology: tidy(starter(f.slice(0, -5))) }; for (const k of EXPORTS.filter(k => f === '6-home.json' ? k === 'json' : !['pt', 'ptb'].includes(k))) { // Wi-Fi and smart things exist only here and in Packet Tracer
+  for (const f of readdirSync('web/starters')) { const lab = { name: f.slice(0, -5), description: 'x', topology: tidy(starter(f.slice(0, -5))) }; for (const k of EXPORTS.filter(k => /home|wifi/.test(f) ? k === 'json' : !['pt', 'ptb'].includes(k))) { // Wi-Fi and smart things exist only here and in Packet Tracer
        const w = out(k, lab), r = await read(w.name, bytes(w.data), tools); assert.deepEqual(r.topology.nodes.map(n => [n.name, n.role]).sort(), lab.topology.nodes.map(n => [n.name, n.role]).sort(), `${f} ${k}`); assert.deepEqual(shape(r.topology), shape(lab.topology), `${f} ${k}`); assert.ok(tidy(r.topology), k); assert.ok(clean(r.topology)); assert.deepEqual(r.lost, []); } }
 });
 test('a configured lab still works after going through EVE-NG and CML files', async () => {
