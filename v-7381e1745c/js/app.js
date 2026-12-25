@@ -3,6 +3,7 @@ import { h, s, api, btn, icon, iconOf, fill, field, select, toast, oops, run, di
 import { t, setLang, firstLang, LANGS, lang, when, errText } from './i18n.js';
 import { openEditor, share, ROLES } from './editor.js';
 import { themeButton } from './palette.js';
+import { subnetting } from './learn.js';
 import { ACCEPT, importFile, exportLab } from './files.js';
 
 const app = document.getElementById('app'); let me = null, setup = false, close = null, health = null, ht = null, seq = 0;
@@ -23,7 +24,7 @@ function healthBody() {
 const healthBox = () => dialog('EVE-NG', healthBody(), [me.role === 'admin' && { label: t('nav.settings'), run: () => go('settings') }, { label: t('close'), main: true }].filter(Boolean));
 function frame(page, body, cls = '') {
   const link = (p, k) => h('a', { href: '#/' + p, 'aria-current': page === p ? 'page' : null }, t('nav.' + k)), main = h('main', { class: cls, id: 'main', tabindex: -1 }, body);
-  fill(app, h('header', { class: 'top' }, h('a', { class: 'brand', href: '#/' }, h('img', { src: 'icon.svg', alt: '', width: 28, height: 28 }), h('span', {}, t('app.name'))), h('nav', { 'aria-label': t('nav.main') }, link('', 'labs'), !STATIC && link('images', 'images'), me.role === 'admin' && [link('users', 'users'), link('audit', 'audit'), link('settings', 'settings')]), h('div', { class: 'right' }, !STATIC && pill, langSel(), themeBtn(), STATIC ? h('a', { class: 'full', href: 'https://github.com/Ramazan-ryu/CCNA-web-env-1.2' }, t('static.get')) : btn(me.username, e => menu(e.currentTarget, [{ label: t('user.changePw'), run: changePw }, { label: t('user.signOut'), run: run(async () => { await api('POST', '/logout'); me = null; route(); }) }]), { ic: 'user', kind: 'ghost' }))), STATIC && h('p', { class: 'static', role: 'note' }, t('static.note')), main); drawHealth(); return main;
+  fill(app, h('header', { class: 'top' }, h('a', { class: 'brand', href: '#/' }, h('img', { src: 'icon.svg', alt: '', width: 28, height: 28 }), h('span', {}, t('app.name'))), h('nav', { 'aria-label': t('nav.main') }, link('', 'labs'), link('subnetting', 'subnetting'), !STATIC && link('images', 'images'), me.role === 'admin' && [link('users', 'users'), link('audit', 'audit'), link('settings', 'settings')]), h('div', { class: 'right' }, !STATIC && pill, langSel(), themeBtn(), STATIC ? h('a', { class: 'full', href: 'https://github.com/Ramazan-ryu/CCNA-web-env-1.2' }, t('static.get')) : btn(me.username, e => menu(e.currentTarget, [{ label: t('user.changePw'), run: changePw }, { label: t('user.signOut'), run: run(async () => { await api('POST', '/logout'); me = null; route(); }) }]), { ic: 'user', kind: 'ghost' }))), STATIC && h('p', { class: 'static', role: 'note' }, t('static.note')), main); drawHealth(); return main;
 }
 const pw = (a = {}) => h('input', { type: 'password', required: true, minlength: 10, maxlength: 200, autocomplete: 'new-password', ...a });
 function changePw() { const a = pw({ autocomplete: 'current-password', minlength: null }), b = pw(); dialog(t('user.changePw'), h('div', {}, field(t('user.currentPw'), a), field(t('user.newPw'), b, t('user.pwHint'))), [{ label: t('cancel') }, { label: t('save'), main: true, run: async () => { await api('POST', '/password', { current: a.value, password: b.value }); toast(t('user.pwChanged')); } }]); }
@@ -91,8 +92,8 @@ async function settings(root) {
 /* ---------- routing ---------- */
 async function route() {
   const my = ++seq; document.querySelectorAll('dialog').forEach(d => d.close()); if (close) { const c = close; close = null; await c(); } if (my !== seq) return; if (!me) { clearTimeout(ht); return gate(); }
-  const [p, id] = location.hash.replace(/^#\/?/, '').split('/'), adminOnly = { users, audit, settings }, page = p === 'lab' && id ? 'lab' : p in adminOnly && me.role === 'admin' ? p : p === 'images' ? p : '';
-  const root = frame(page, h('p', { class: 'muted pad' }, t('loading')), page === 'lab' ? 'full' : ''); try { if (page === 'lab') { const c = await openEditor(root, id, { user: me, go }); if (my !== seq) c(); else close = c; } else await ({ ...adminOnly, images }[page] || labs)(root); } catch (e) { if (e.code === 'NOT_SIGNED_IN') return; console.error(e); fill(root, h('div', { class: 'blank' }, h('p', {}, errText(e)), btn(t('nav.labs'), () => go('', true)))); }
+  const [p, id] = location.hash.replace(/^#\/?/, '').split('/'), adminOnly = { users, audit, settings }, page = p === 'lab' && id ? 'lab' : p in adminOnly && me.role === 'admin' ? p : p === 'images' || p === 'subnetting' ? p : '';
+  const root = frame(page, h('p', { class: 'muted pad' }, t('loading')), page === 'lab' ? 'full' : ''); try { if (page === 'lab') { const c = await openEditor(root, id, { user: me, go }); if (my !== seq) c(); else close = c; } else if (page === 'subnetting') subnetting(root, id, { go }); else await ({ ...adminOnly, images }[page] || labs)(root); } catch (e) { if (e.code === 'NOT_SIGNED_IN') return; console.error(e); fill(root, h('div', { class: 'blank' }, h('p', {}, errText(e)), btn(t('nav.labs'), () => go('', true)))); }
 }
 async function start() { const r = await api('GET', '/me'); me = r.user; setup = r.setup; if (me && !STATIC) pollHealth(); await route(); }
 addEventListener('hashchange', route); await setLang(firstLang()); start().catch(e => { fill(app, h('div', { class: 'blank' }, errText(e))); });
