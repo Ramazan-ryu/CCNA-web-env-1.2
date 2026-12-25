@@ -42,7 +42,7 @@ The browser never learns the EVE-NG address, account or console ports. (Administ
 | Calls between people | `web/js/people.js`, `rtc.js` | WebRTC without a signalling server: the two codes carry the compressed session descriptions |
 | Working together, website only | `web/js/share.js`, `merge.js` | The host's browser is the centre. Changes travel over WebRTC data channels, and `merge.js` joins edits of different parts of a lab |
 | Physical view, website only | `web/js/physical.js`, `sim/place.js` | Buildings, rooms, racks and cable lengths |
-| Protocols, website only | `web/js/sim/routing.js`, `vpn.js`, `qos.js`, `ops.js` | Routing, tunnels, quality of service with streams, NTP and SNMP |
+| Protocols, website only | `web/js/sim/routing.js`, `vpn.js`, `qos.js`, `ops.js`, `fhrp.js` | Routing, tunnels, quality of service with streams, NTP and SNMP, backup gateways |
 | Drawing tools | `web/js/overlay.js`, `palette.js`, `simmode.js`, `simextra.js` | Selecting, aligning and zones; colours; the packet player; panels for surroundings, cables, goals and versions |
 | Console gateway | `server/consoles.js` | WebSocket to telnet, replay after a dropped connection |
 

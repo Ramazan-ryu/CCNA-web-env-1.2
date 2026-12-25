@@ -23,6 +23,9 @@ To build your own, add devices from the left, connect them with **Cable**, then 
 
 - **Computers** (Linux or Windows): desktop with network settings, terminal, browser, services and a console app. In the terminal, `nmtui`, `nmcli`, `ip`, `ipconfig` and `netsh` change the same settings.
 - **Cables:** copper straight-through and cross-over, fiber optic (gigabit ports), serial and console. Automatic picks the right copper cable.
+- **Several cables at once:** connect two network devices and enter the number of cables, up to 16. Missing ports are added. **Join them into one EtherChannel** also types the LACP commands on both devices.
+- **EtherChannel:** `channel-group 1 mode active` on switches and routers. On a router the address belongs on `interface port-channel 1`, or on `port-channel 1.10` for a VLAN. Eight cables carry traffic; with LACP eight more wait as a reserve. `show etherchannel summary` also says why a port is not in the bundle.
+- **Backup gateways:** `standby` (HSRP versions 1 and 2), `vrrp` and `glbp` on routers and layer 3 switches, with `track` to watch the uplink. Try the starter **Backup gateways**.
 - **More ports:** the panel adds network cards to computers and servers, Ethernet ports to routers and switches, and serial modules to routers. A Linux server with two cards routes after `sysctl -w net.ipv4.ip_forward=1`.
 - **Firewall:** double-click it to open its windows: quick setup, interfaces and VLANs, rules, NAT with port forwarding, DHCP, routes and a log. Every change is made with ordinary commands, which the window shows.
 - **Ports:** select a device, choose the kind of port and how many, and press **Add**: FastEthernet, GigabitEthernet (copper or fiber), TenGigabitEthernet, a serial module, a network card or a Wi-Fi card.
@@ -52,12 +55,13 @@ To build your own, add devices from the left, connect them with **Cable**, then 
 - **Other devices:** printer, tablet, an Internet provider with its own web pages, and a phone and chat program on every computer.
 - **Calls inside a lab:** phones ring. During a call, type a sentence and the browser reads it aloud, or hold the microphone button and hear your recording. Everything happens in your own browser, and nothing is sent anywhere.
 
-**Simulated:** VLANs, trunks, spanning tree, EtherChannel, port security, static routes, RIP, EIGRP and BGP (IPv4 and IPv6), OSPF, OSPFv3, HSRP, GRE and IPsec tunnels with IKEv1 and IKEv2, QoS, NTP, SNMP, 802.1X, DHCP, NAT, access lists with time ranges, MAC access lists, SSH and Telnet between devices, DNS and web servers, IP telephony with calls and sound, Wi-Fi with range, walls, channels and interference, a stateful firewall (`ip inspect`), a Cisco ASA style firewall, a controller command line, IoT devices with rules and surroundings, cable quality, and printing. **More > Packet list** shows where a packet was dropped and why.
+**Simulated:** VLANs, trunks, spanning tree, EtherChannel, port security, static routes, RIP, EIGRP and BGP (IPv4 and IPv6), OSPF, OSPFv3, HSRP, VRRP, GLBP, GRE and IPsec tunnels with IKEv1 and IKEv2, QoS, NTP, SNMP, 802.1X, DHCP, NAT, access lists with time ranges, MAC access lists, SSH and Telnet between devices, DNS and web servers, IP telephony with calls and sound, Wi-Fi with range, walls, channels and interference, a stateful firewall (`ip inspect`), a Cisco ASA style firewall, a controller command line, IoT devices with rules and surroundings, cable quality, and printing. **More > Packet list** shows where a packet was dropped and why.
 
 **Limits of these parts:**
 
 - BGP for IPv6 needs neighbours with ordinary addresses, not link-local ones, and carries IPv6 routes only between such neighbours. Routing protocols find their result at once, without visible hello packets and timers.
 - IPsec uses a shared key, site to site, through crypto maps or tunnel interfaces. IKEv2 works on routers, not on the ASA. There is no remote access VPN or DMVPN.
+- HSRP, VRRP and GLBP serve IPv4 only. A backup takes over at once, whatever the timers say. The simulator lets any router bundle eight ports and any layer 3 switch run GLBP; real models differ.
 - QoS is worked out from the rates of the streams, not packet by packet. File copies slow down to fit, voice and video do not.
 - SNMP is version 2c, without version 3.
 - Working together and calls need a direct connection between the browsers. There is no relay server, so some company and mobile networks block them. Both were tested between two separate browsers on one computer, sound level included, not between two computers.

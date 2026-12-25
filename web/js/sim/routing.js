@@ -45,7 +45,7 @@ function rip(net, all) {
 }
 
 /* ---------- EIGRP ---------- */
-const DELAY = i => i.delay || (i.kind === 'serial' ? 2000 : i.kind === 'loop' ? 500 : i.kind === 'tun' ? 5000 : BW((i.members || [])[0] || i) >= 1000000 || i.kind === 'svi' ? 1 : 10), WIDTH = i => i.bandwidth || (i.kind === 'svi' ? 1000000 : BW((i.members || [])[0] || i));
+const DELAY = i => i.delay || (i.kind === 'serial' ? 2000 : i.kind === 'loop' ? 500 : i.kind === 'tun' ? 5000 : BW(i) >= 1000000 || i.kind === 'svi' ? 1 : 10), WIDTH = i => i.bandwidth || (i.kind === 'svi' ? 1000000 : BW(i));
 const composite = (k, bw, dly) => { const b = Math.floor(1e7 / bw); return 256 * (k[0] * b + Math.floor(k[1] * b / 255) + k[2] * dly); };
 function eigrp(net, all, v = 4) {
   const P = [], six = v === 6, K = six ? 'eigrp6' : 'eigrp', me = i => six ? net.ll(i) : i.ip; for (const d of all) { d.rt[K] = {}; const c = (d.c.rp || {})[K] || {}; if (!(six ? d.c.v6Routing : d.c.ipRouting)) continue; for (const as of Object.keys(c)) { const o = c[as], ifs = net.l3Ifs(d).filter(i => six ? i.v6on && (i.e6 || []).includes(+as) : i.ip && o.nets.some(n => wm(i.ip, n.ip, n.wild))).map(i => ({ i, pas: passive(o, i), bw: WIDTH(i), dly: DELAY(i), sum: ((six ? i.esum6 : i.esum) || []).filter(x => x.as === +as), nb: [] })), rid = routerId(d, o.rid); if (!rid || o.off) continue; const p = d.rt[K][as] = { d, as: +as, o, rid, ifs, tab: new Map(), topo: new Map() }; P.push(p); } }
