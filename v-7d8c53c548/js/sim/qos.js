@@ -14,7 +14,7 @@ export const STREAMS = { voice: { kbps: 80, proto: 'udp', port: 16384, dscp: 46 
 /* ---------- classes ---------- */
 const hits = (net, d, m, p, l) => { switch (m.k) { case 'any': return true; case 'acl': { const was = net.dry; net.dry = true; try { return IP.fam(p.dst) === 4 && !!d.c.acls[m.v] && net.acl(d, m.v, p); } finally { net.dry = was; } } case 'dscp': return m.v.includes(p.dscp || 0); case 'prec': return m.v.includes((p.dscp || 0) >> 3); case 'proto': { const x = PROTO[m.v]; return typeof x === 'function' ? x(p) : !!p.l4 && (p.l4.dport === x || p.l4.sport === x); } case 'ifc': return !!l && l.name === m.v; } return false; };
 const classOf = (net, d, pol, p, l) => pol.find(e => { const c = of(d).cls[e.name]; return c && c.m.length && (c.any ? c.m.some(m => hits(net, d, m, p, l)) : c.m.every(m => hits(net, d, m, p, l))); }) || pol.find(e => e.name === 'class-default') || { name: 'class-default' };
-const phys = l => (l.members || [])[0] || l, rate = (net, l) => { if (l.kind === 'tun') return 1e8; if (l.kind !== 'serial') return BW(phys(l)); const p = net.peer(l); return Math.round((l.clock || (p && p.i.clock) || 1544000) / 1000); };
+const rate = (net, l) => { if (l.kind === 'tun') return 1e8; if (l.kind !== 'serial') return BW(l); const p = net.peer(l); return Math.round((l.clock || (p && p.i.clock) || 1544000) / 1000); };
 
 /* ---------- streams ---------- */
 const PKT = 12000, FULL = 40; // bits of a large packet, and how many of them wait in a full queue

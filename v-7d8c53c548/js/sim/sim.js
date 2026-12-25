@@ -8,6 +8,7 @@ import './vpn.js';
 import { authenticate, macAllowed } from './guard.js';
 import './asa.js';
 import './qos.js';
+import './fhrp.js';
 import { sync as syncClocks } from './ops.js';
 import { WlcSession } from './wlccli.js';
 import { tooFar, lagOf } from './place.js';

@@ -2,7 +2,7 @@ import { h, s, api, btn, icon, iconOf, paths, fill, uid, field, select, toast, o
 import { t, errText, when, has } from './i18n.js';
 import { ConsoleDock } from './console.js';
 import { exportBox } from './files.js';
-import { Sim, simPorts, airLinks, addPort, dropPort, copper, cableOk, HOST, IOS, PCS, RADIO, THING, THINGS, GROUPS, isActor, isAsa, WALLS } from './sim/sim.js';
+import { Sim, simPorts, airLinks, addPort, dropPort, portKinds, copper, cableOk, HOST, IOS, PCS, RADIO, THING, THINGS, GROUPS, isActor, isAsa, WALLS } from './sim/sim.js';
 import { Desk } from './simdesk.js';
 import { Overlay, arrange, snap, still } from './overlay.js';
 import { swatches, colorMenu } from './palette.js';
@@ -11,6 +11,7 @@ import { cablePanel, envPanel, tasksBox, versionsBox } from './simextra.js';
 import { Physical } from './physical.js';
 import { roomOf, shareBox } from './share.js';
 import { apply } from './merge.js';
+import { apply as enter } from './sim/fw.js';
 import { metres, tooFar } from './sim/place.js';
 import { devicePanel, packetBox, thingState, openLabel } from './simpanel.js';
 
@@ -53,6 +54,10 @@ export async function openEditor(root, id, { user, go }) {
     return ids.map(p => [p, portName(n, kind, p)]);
   }
   const portName = (n, kind, p) => sim ? kind === 'console' ? 'con' : (simPorts(n, T.links).find(q => q.id === p && q.kind === kind) || { name: '' }).name.replace('Management', 'mgmt').replace('TenGigabitEthernet', 'te').replace('GigabitEthernet', 'g').replace('FastEthernet', 'f').replace('Serial', 's').replace(/^Ethernet(?=\d+\/)/, 'e').replace('Ethernet', 'eth') : (names(n.id)[kind] || {})[p] || (n.type === 'iol' ? `${kind === 'serial' ? 's' : 'e'}${p % 16}/${p >> 4}` : t('ed.portN', { n: p + 1 }));
+  /** All cables between the same two devices */
+  const twins = l => T.links.filter(q => q.a.node && q.b.node && l.a.node && l.b.node && (q.a.node === l.a.node && q.b.node === l.b.node || q.a.node === l.b.node && q.b.node === l.a.node));
+  /** f0/1, f0/4, f0/5, f0/6 becomes f0/1,4-6 */
+  const span = l => { const g = new Map(); for (const x of l) { const m = /^(.*?)(\d+)$/.exec(x); if (!m) { g.set(x, null); continue; } g.set(m[1], [...(g.get(m[1]) || []), +m[2]]); } return [...g].map(([k, v]) => { if (!v) return k; v.sort((a, b) => a - b); const o = []; for (let i = 0; i < v.length; i++) { let j = i; while (v[j + 1] === v[j] + 1) j++; o.push(j > i ? `${v[i]}-${v[j]}` : v[i]); i = j; } return k + o.join(','); }).join(' '); };
   const taken = (nid, kind, p, but) => T.links.some(l => l.id !== but && l.kind === kind && [l.a, l.b].some(e => e.node === nid && e.port === p));
   const free = (n, kind, type) => (portList(n, kind, type).find(([p]) => !taken(n.id, kind, p)) || [null])[0];
 
@@ -71,7 +76,7 @@ export async function openEditor(root, id, { user, go }) {
     const bad = new Set(issues.filter(i => i.level === 'error').map(i => i.ref)), pair = new Map();
     const links = T.links.map(l => {
       const a = at(l.a), b = at(l.b), k = [a.id, b.id].sort().join(), n = pair.get(k) || 0; pair.set(k, n + 1); const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, off = n ? (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 26 : 0, sg = a.id < b.id ? 1 : -1, mx = (a.x + b.x) / 2 - dy / d * off * sg, my = (a.y + b.y) / 2 + dx / d * off * sg;
-      const lab = (e, o) => { if (e.node === undefined) return null; const vx = mx - o.x, vy = my - o.y, v = Math.hypot(vx, vy) || 1, q = Math.min(R + 20 + (vy > 0 ? (sim && node(o.id) && !IOS(o.role) ? 38 : 20) * vy / v : 0), v * .8); return s('text', { x: o.x + vx / v * q, y: o.y + vy / v * q + 4, class: 'port' }, portName(node(e.node), l.kind, e.port)); };
+      const lab = (e, o) => { if (e.node === undefined) return null; const pack = twins(l), text = pack.length > 3 && !(sel.size === 1 && sel.has(l.id)) ? (l === pack[0] && !(sel.size === 1 && pack.some(q => sel.has(q.id))) ? span(pack.map(q => portName(node(e.node), q.kind, (q.a.node === e.node ? q.a : q.b).port))) : '') : portName(node(e.node), l.kind, e.port); if (!text) return null; const vx = mx - o.x, vy = my - o.y, v = Math.hypot(vx, vy) || 1, q = Math.min(R + 20 + (pack.length > 3 ? 8 + Math.max(0, text.length - 4) * 4 * Math.abs(vx) / v : 0) + (vy > 0 ? (sim && node(o.id) && !IOS(o.role) ? 38 : 20) * vy / v : 0), v * .8); return s('text', { x: o.x + vx / v * q, y: o.y + vy / v * q + 4, class: 'port' }, text); };
       const path = `M${a.x} ${a.y} Q${mx * 2 - (a.x + b.x) / 2} ${my * 2 - (a.y + b.y) / 2} ${b.x} ${b.y}`;
       return s('g', { class: `link ${l.kind}${l.color ? ' hue hue-' + l.color : ''}${sim ? ' c-' + (l.cable || l.kind) : ''}${sel.has(l.id) ? ' sel' : ''}${bad.has(l.id) ? ' bad' : ''}${sim && sim.loads(l.id).some(x => x.full) ? ' jam' : ''}`, 'data-id': l.id, tabindex: 0, role: 'button', 'aria-label': t('ed.linkAria', { a: a.name, b: b.name }) }, s('path', { d: path, class: 'hit' }), s('path', { d: path, class: 'line' }), sim && l.kind !== 'console' && lights(l, a, b, mx, my), lab(l.a, a), lab(l.b, b), (l.q || sim && sim.recording(l.id)) && s('text', { x: mx, y: my - 8, class: 'port q' }, sim && sim.recording(l.id) && '● ', !l.q ? '' : l.q.off ? t('q.offShort') : [l.q.delay && l.q.delay + ' ms', l.q.loss && '−' + l.q.loss + '%'].filter(Boolean).join(' ')));
     });
@@ -177,9 +182,28 @@ export async function openEditor(root, id, { user, go }) {
   /** Simulator: the chosen cable decides which ports fit */
   function connect(a, b) {
     const ends = [a, b], spare = k => ends.every(o => !node(o.id) ? k !== 'fiber' : free(o, 'ethernet', k) !== null), type = cable === 'auto' && !spare('auto') && spare('fiber') ? 'fiber' : cable, kind = KIND[type] || 'ethernet', fail = m => { toast(m, 'error'); draw(); }; if (!node(a.id) && !node(b.id)) return fail(t('err.LINK_NO_NODE')); if (kind === 'console' && HOST(a.role) === HOST(b.role)) return fail(t('cable.needConsole'));
-    for (const o of ends) { if (!node(o.id)) { if (kind !== 'ethernet' || type === 'fiber') return fail(t('cable.noPort', { name: o.name, cable: t('cable.' + type) })); continue; } if (o.role === 'phone') return fail(t('cable.wifiOnly', { name: o.name })); const l = portList(o, kind, type); if (!l.length) return fail(t('cable.noPort', { name: o.name, cable: t('cable.' + type) })); if (free(o, kind, type) === null) return fail(t('cable.full', { name: o.name })); }
-    const mk = o => node(o.id) ? select(portList(o, kind, type).map(([p, n]) => [p, n + (taken(o.id, kind, p) ? ` (${t('ed.inUse')})` : '')]), free(o, kind, type)) : null, pick = ends.map(mk); draw();
-    dialog(t('cable.' + type), h('div', { class: 'two' }, ends.map((o, i) => field(o.name, pick[i] || h('output', {}, o.type)))), [{ label: t('cancel') }, { label: t('ed.connect'), main: true, run: () => { for (const [i, o] of ends.entries()) if (pick[i] && taken(o.id, kind, Number(pick[i].value))) { toast(t('err.LINK_PORT_USED', { name: o.name, port: pick[i].selectedOptions[0].text }), 'error'); return false; } edit(() => { const e = i => pick[i] ? { node: ends[i].id, port: Number(pick[i].value) } : { net: ends[i].id }, l = { id: uid(), kind, cable: type === 'auto' ? copper(roleOfEnd(a), roleOfEnd(b)) : type, a: e(0), b: e(1) }; T.links.push(l); sel = new Set([l.id]); }); } }]);
+    for (const o of ends) { if (!node(o.id)) { if (kind !== 'ethernet' || type === 'fiber') return fail(t('cable.noPort', { name: o.name, cable: t('cable.' + type) })); continue; } if (o.role === 'phone') return fail(t('cable.wifiOnly', { name: o.name })); const l = portList(o, kind, type); if (!l.length) return fail(t('cable.noPort', { name: o.name, cable: t('cable.' + type) })); if (free(o, kind, type) === null && !grows(o, kind, type)) return fail(t('cable.full', { name: o.name })); }
+    const mk = o => { if (!node(o.id)) return null; const f = free(o, kind, type), g = grows(o, kind, type); return select([...portList(o, kind, type).map(([p, n]) => [p, n + (taken(o.id, kind, p) ? ` (${t('ed.inUse')})` : '')]), ...(g ? [['new', `${t('cable.newPort')}: ${t('port.' + g)}`]] : [])], f === null ? 'new' : f, { onchange: () => tell() }); }, pick = ends.map(mk), many = kind === 'ethernet' && ends.every(o => node(o.id) && IOS(o.role)); draw();
+    const count = h('input', { type: 'number', min: 1, max: 16, value: 1, oninput: () => tell() }), bundle = h('input', { type: 'checkbox' }), row = h('label', { class: 'check', hidden: true }, bundle, t('cable.bundle')), note = h('p', { class: 'muted', role: 'status' }), num = () => many ? Math.max(1, Math.min(16, Math.floor(+count.value) || 1)) : 1;
+    /* the free ports from the chosen one on, and how many are missing */
+    const line = i => { const l = portList(ends[i], kind, type).map(q => q[0]).filter(p => !taken(ends[i].id, kind, p)), v = pick[i].value; if (v === 'new') return { have: [], miss: num() }; const k = l.indexOf(Number(v)); const have = k < 0 ? [] : [...l.slice(k), ...l.slice(0, k)].slice(0, num()); return { have, miss: num() - have.length }; };
+    const tell = () => { row.hidden = num() < 2 || ends.some(isAsa); note.textContent = ends.map((o, i) => { const m = pick[i] && line(i).miss; return m > 0 && !(pick[i].value !== 'new' && taken(o.id, kind, Number(pick[i].value))) ? t('cable.grow', { name: o.name, n: kind === 'serial' ? m + m % 2 : m }) : ''; }).filter(Boolean).join(' '); }; tell();
+    dialog(t('cable.' + type), h('div', {}, h('div', { class: 'two' }, ends.map((o, i) => field(o.name, pick[i] || h('output', {}, o.type)))), many && field(t('cable.count'), count), many && row, note), [{ label: t('cancel') }, { label: t('ed.connect'), main: true, run: () => {
+      for (const [i, o] of ends.entries()) if (pick[i] && pick[i].value !== 'new' && taken(o.id, kind, Number(pick[i].value))) { toast(t('err.LINK_PORT_USED', { name: o.name, port: pick[i].selectedOptions[0].text }), 'error'); return false; }
+      const n = num(), plan = ends.map((o, i) => pick[i] ? line(i) : null), test = copy(T.nodes); for (const [i, o] of ends.entries()) if (plan[i]) for (let k = 0; k < plan[i].miss; k += kind === 'serial' ? 2 : 1) if (!addPort(test.find(x => x.id === o.id), grows(o, kind, type) || '', T.links)) { toast(`${o.name}: ${t('port.full')}`, 'error'); return false; }
+      const made = []; edit(() => {
+        const use = ends.map((o, i) => { if (!plan[i]) return null; const l = plan[i].have, g = grows(o, kind, type); while (l.length < n) { const was = new Set(simPorts(node(o.id), T.links).filter(p => p.kind === kind).map(p => p.id)); addPort(node(o.id), g, T.links); l.push(...simPorts(node(o.id), T.links).filter(p => p.kind === kind && !was.has(p.id)).map(p => p.id)); } return l; });
+        for (let k = 0; k < n; k++) { const e = i => use[i] ? { node: ends[i].id, port: use[i][k] } : { net: ends[i].id }, l = { id: uid(), kind, cable: type === 'auto' ? copper(roleOfEnd(a), roleOfEnd(b)) : type, a: e(0), b: e(1) }; T.links.push(l); made.push(l); } sel = new Set(made.map(l => l.id));
+      });
+      if (n > 1 && bundle.checked && !row.hidden) { const bad = channel(ends, made); if (bad) toast(bad, 'error'); else toast(t('cable.bundled')); }
+    } }]);
+  }
+  /** The kind of port that can be added to this device for a cable, or null */
+  function grows(o, kind, type) { const n = node(o.id); if (!n || kind === 'console') return null; const like = portList(n, kind, type).at(-1), k = kind === 'serial' ? 'serial' : PCS(n.role) ? (type === 'fiber' ? 'cardf' : 'card') : type === 'fiber' ? 'gigf' : n.role !== 'switch' && like && /^Fast/.test(like[1]) ? 'fast' : 'gig'; return portKinds(n).includes(k) && addPort(copy(n), k, T.links) ? k : null; }
+  /** Joins new cables into one EtherChannel, with the same commands a person would type */
+  function channel(ends, links) {
+    const side = ends.map(o => { const d = sim.dev(o.id), ports = links.map(l => simPorts(node(o.id), T.links).find(p => p.kind === 'ethernet' && p.id === (l.a.node === o.id ? l.a : l.b).port).name); let g = 1; while (d.ifs['Port-channel' + g] || Object.values(d.ifs).some(i => i.ch && i.ch.group === g)) g++; return { o, d, ports, g }; });
+    for (const { o, d, ports, g } of side) { if (!d.on) return t('cable.bundleOff', { name: o.name }); const bad = enter(sim, o.id, ['interface range ' + ports.join(' , '), 'no shutdown', ...(d.kind === 'switch' ? ['switchport mode trunk'] : []), `channel-group ${g} mode active`, `interface port-channel ${g}`, 'no shutdown'], true); if (bad) return `${o.name}: ${bad === 'off' ? t('cable.bundleOff', { name: o.name }) : bad}`; } return null;
   }
   function clickWire(i) {
     if (!wire) { wire = i; return draw(); } if (wire === i) { wire = ''; return draw(); } const a = any(wire), b = any(i); wire = null; if (sim) return connect(a, b); if (!node(a.id) && !node(b.id)) { toast(t('err.LINK_NO_NODE'), 'error'); return draw(); }
