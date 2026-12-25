@@ -1,20 +1,18 @@
 /** A real call between two people. Both browsers talk to each other directly (WebRTC); there is no server of this website in between.
  *  That is why the two have to exchange two codes by any messenger. */
-import { h, btn, fill, field, toast } from './dom.js';
+import { h, btn, field, toast } from './dom.js';
 import { t } from './i18n.js';
-const STUN = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }], MARK = 'CALL1.', b64 = b => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), raw = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-const through = async (bytes, s) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(s)).arrayBuffer());
-export const pack = async d => MARK + b64(await through(new TextEncoder().encode(JSON.stringify({ t: d.type, s: d.sdp })), new CompressionStream('deflate-raw')));
-export async function unpack(text, want) { const m = /CALL1\.([\w-]{20,20000})/.exec(String(text).replace(/\s+/g, '')); if (!m) throw new Error('code'); const o = JSON.parse(new TextDecoder().decode(await through(raw(m[1]), new DecompressionStream('deflate-raw')))); if (!['offer', 'answer'].includes(o.t) || typeof o.s !== 'string' || (want && o.t !== want)) throw new Error('code'); return { type: o.t, sdp: o.s }; }
+import { ICE, able, gathered, pack as code, unpack as decode } from './rtc.js';
+const MARK = 'CALL1.', pack = d => code(MARK, d), unpack = (text, want) => decode(MARK, text, want);
 let me = null; // one call for the whole page
 class Call {
   constructor(draw) { Object.assign(this, { draw, step: 'idle', code: '', chat: [], mic: null, muted: false }); }
   async open() {
-    const p = this.pc = new RTCPeerConnection({ iceServers: STUN }); try { this.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); for (const x of this.mic.getTracks()) p.addTrack(x, this.mic); } catch { p.addTransceiver('audio', { direction: 'recvonly' }); this.deaf = true; }
+    const p = this.pc = new RTCPeerConnection(ICE); try { this.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); for (const x of this.mic.getTracks()) p.addTrack(x, this.mic); } catch { p.addTransceiver('audio', { direction: 'recvonly' }); this.deaf = true; }
     this.audio = new Audio(); this.audio.autoplay = true; p.ontrack = e => { this.audio.srcObject = e.streams[0] || new MediaStream([e.track]); this.audio.play().catch(() => {}); }; p.onconnectionstatechange = () => { const s = p.connectionState; if (s === 'connected') { this.step = 'talk'; this.since = Date.now(); } else if (s === 'failed') { this.end('fail'); return; } else if (['closed', 'disconnected'].includes(s) && this.step === 'talk') this.weak = s === 'disconnected'; if (s === 'connected') this.weak = false; this.draw(); }; return p;
   }
   line(c) { this.ch = c; c.onmessage = e => { this.chat.push({ me: false, x: String(e.data).slice(0, 1000) }); this.draw(); }; c.onclose = () => { if (this.step === 'talk') this.end('over'); }; }
-  gathered() { const p = this.pc; return new Promise(r => { if (p.iceGatheringState === 'complete') return r(); const k = setTimeout(r, 4000); p.onicegatheringstatechange = () => { if (p.iceGatheringState === 'complete') { clearTimeout(k); r(); } }; }); }
+  gathered() { return gathered(this.pc); }
   async invite() { this.step = 'wait'; this.draw(); const p = await this.open(); this.line(p.createDataChannel('chat')); await p.setLocalDescription(await p.createOffer()); await this.gathered(); this.code = await pack(p.localDescription); this.step = 'invite'; this.draw(); }
   async join(text) { const o = await unpack(text, 'offer'); this.step = 'wait'; this.draw(); const p = await this.open(); p.ondatachannel = e => this.line(e.channel); await p.setRemoteDescription(o); await p.setLocalDescription(await p.createAnswer()); await this.gathered(); this.code = await pack(p.localDescription); this.step = 'reply'; this.draw(); }
   async finish(text) { await this.pc.setRemoteDescription(await unpack(text, 'answer')); this.step = 'link'; this.draw(); }
@@ -24,7 +22,7 @@ class Call {
 }
 export const hangup = () => { if (me && me.pc) me.end(); };
 export function people(desk, w) {
-  const draw = () => { if (desk.wins.get(w.id) === w && w.app === 'people') desk.draw(w); }; me ||= new Call(draw); me.draw = draw; const c = me, id = k => 'ppl' + w.id + k, guard = fn => async e => { e?.preventDefault?.(); try { await fn(); } catch (x) { console.warn(x); if (c.step === 'wait') c.end(); toast(t('ppl.bad'), 'error'); } }; if (!('RTCPeerConnection' in window) || !('CompressionStream' in window)) return [h('p', { class: 'form-error' }, t('ppl.no'))];
+  const draw = () => { if (desk.wins.get(w.id) === w && w.app === 'people') desk.draw(w); }; me ||= new Call(draw); me.draw = draw; const c = me, id = k => 'ppl' + w.id + k, guard = fn => async e => { e?.preventDefault?.(); try { await fn(); } catch (x) { console.warn(x); if (c.step === 'wait') c.end(); toast(t('ppl.bad'), 'error'); } }; if (!able()) return [h('p', { class: 'form-error' }, t('ppl.no'))];
   const area = (k, label) => h('textarea', { id: id(k), rows: 3, spellcheck: 'false', 'aria-label': label, placeholder: MARK + '…' }), show = label => [h('b', {}, label), h('textarea', { id: id('mine'), rows: 4, readonly: true, class: 'code', value: c.code, onclick: e => e.target.select() }), h('p', {}, btn(t('copy'), async () => { try { await navigator.clipboard.writeText(c.code); toast(t('copied')); } catch { document.getElementById(id('mine')).select(); } }, { ic: 'copy', kind: 'primary' }))], stop = btn(t('call.end'), () => c.end(), { ic: 'close' });
   if (c.step === 'wait') return [h('p', { role: 'status' }, h('i', { class: 'spin' }), ' ', t('ppl.wait'))];
   if (c.step === 'invite') { const a = area('ans', t('ppl.step2')); return [h('div', { class: 'ppl' }, show(t('ppl.step1')), h('form', { onsubmit: guard(() => c.finish(a.value)) }, field(t('ppl.step2'), a), h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'submit' }, t('ppl.go')), stop)))]; }
