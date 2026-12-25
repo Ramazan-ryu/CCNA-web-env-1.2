@@ -825,7 +825,7 @@ class Net {
   /** Quality of a cable: delay and jitter in milliseconds, loss in percent, off = unplugged for now */
   quality(id, q) { const l = this.links.find(l => l.id === id); if (!l) return; const was = !!(l.q && l.q.off); l.q = q && (q.delay || q.jitter || q.loss || q.off) ? q : null; const all = this.links.filter(l => l.q); this.lag = all.reduce((n, l) => n + ((l.q.delay || 0) + (l.q.jitter || 0)) * 8, 0); this.lossy = all.some(l => l.q.loss); if (was !== !!(l.q && l.q.off)) this.changed(); }
   /* real programs send again when nothing comes back */
-  again(fn, silent) { let r = fn(); for (let k = 0; (this.lossy || this.qloss) && k < 4 && silent(r); k++) r = fn(); return r; }
+  again(fn, silent) { let was = this.delayed, r = fn(); for (let k = 0; (this.lossy || this.qloss || this.delayed !== was) && k < 4 && silent(r); k++) { was = this.delayed; r = fn(); } return r; }
   tcp(d, dst, port, req) { return this.again(() => this.tcpOnce(d, dst, port, req), r => r.state === 'timeout' || (req && r.state === 'open' && !r.res)); }
   tcpOnce(d, dst, port, req) {
     this.flow++; const sport = 49152 + (++this.seq % 16000); let state = 'timeout', dev = null, res = null;
