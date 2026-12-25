@@ -2,6 +2,7 @@
  * Stands in for the server on the GitHub Pages copy and stores labs in this browser.
  * Devices there are simulated (js/sim) and labelled as such; every EVE-NG call answers STATIC_ONLY.
  */
+import { dropLab } from './vmfiles.js';
 import { newId } from './formats.js';
 import { THING, cleanEnv } from './sim/things.js';
 import { WALLS } from './sim/radio.js';
@@ -66,7 +67,7 @@ export async function handle(method, path, body = {}) {
   }
   if (act) return fail('STATIC_ONLY');
   if (method === 'GET') return { ...copy(lab), level: 'owner', owner: 'local', eve: null };
-  if (method === 'DELETE') { mem = load().filter(l => l !== lab); store(); return { ok: true }; }
+  if (method === 'DELETE') { mem = load().filter(l => l !== lab); store(); dropLab(lab.id); return { ok: true }; }
   if (body.rev !== lab.rev) return fail('LAB_CONFLICT'); const t = tidy(body.topology); if (!t) return fail('TOPOLOGY_INVALID'); if (!NAME.test(body.name)) return fail('LAB_NAME_INVALID');
   Object.assign(lab, { name: body.name, description: String(body.description || ''), topology: t, rev: lab.rev + 1, updated: Date.now() }); store(); return { rev: lab.rev };
 }

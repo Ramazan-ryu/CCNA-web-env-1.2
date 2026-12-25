@@ -759,7 +759,7 @@ class Net {
   wake(d, l, p) { const w = this.waiters.find(w => w.d === d && w.match(p)); if (w) w.fn(p, l); return !!w; }
   listens(d, p) {
     const port = p.l4.dport;
-    if (d.host) return (d.host.svc.http && (port === 80 || port === 443)) || (d.host.svc.iot && port === 1883) || (d.host.svc.mail && (port === 25 || port === 110)) || (d.host.svc.aaa && port === 49) || (d.kind === 'printer' && port === 9100);
+    if (d.vm && d.vm.ports.has(port)) return true; if (d.host) return (d.host.svc.http && (port === 80 || port === 443)) || (d.host.svc.iot && port === 1883) || (d.host.svc.mail && (port === 25 || port === 110)) || (d.host.svc.aaa && port === 49) || (d.kind === 'printer' && port === 9100);
     if (d.asa) return HOOK.asa.listens(d, p); if (port === 2000) return d.c.cme.on && d.c.cme.src === p.dst;
     const v = d.c.lines.vty; if (port !== 22 && port !== 23) return false;
     if (v.accessClass && !this.acl(d, v.accessClass, p, true)) return false;
@@ -772,7 +772,7 @@ class Net {
     let e = Object.values(c.phones).find(e => e.mac === q.mac); if (!e) { const n = Array.from({ length: c.maxE }, (_, i) => i + 1).find(i => !c.phones[i]), taken = Object.values(c.phones).map(e => e.dn), dn = c.auto.flatMap(([a, b]) => range(b - a + 1, i => a + i)).find(i => c.dns[i] && !taken.includes(i)); if (!n || !dn) return { number: null }; e = c.phones[n] = { mac: q.mac, dn, type: '7960' }; }
     const number = e.dn && c.dns[e.dn] || null; for (const [k, r] of reg) if (r.dev === q.dev && k !== number) reg.delete(k); if (number) { if (!reg.has(number)) this.syslog(d, `%IPPHONE-6-REGISTER: ephone IP:${p.src} Socket:1 DeviceType:Phone has registered.`); reg.set(number, { dev: q.dev, ip: p.src, mac: q.mac }); } return { number };
   }
-  serve(d, p) { const q = p.l4.data.req; if (p.l4.dport === 2000) return this.callManager(d, p, q); if (p.l4.dport === 1883) return { ok: true }; if (d.kind === 'printer') { if (q.print) { d.host.jobs.push({ ...q.print, t: Date.now() }); if (d.host.jobs.length > 30) d.host.jobs.shift(); } return { ok: true }; } if (d.host && [25, 110].includes(p.l4.dport)) return this.mail(d, q); if (d.host && p.l4.dport === 49) return this.account(d, q) || { err: 'key' }; return d.host ? { status: 200, body: d.host.page } : { ok: true }; }
+  serve(d, p) { const q = p.l4.data.req; if (d.vm && d.vm.ports.has(p.l4.dport)) return { vm: true }; if (p.l4.dport === 2000) return this.callManager(d, p, q); if (p.l4.dport === 1883) return { ok: true }; if (d.kind === 'printer') { if (q.print) { d.host.jobs.push({ ...q.print, t: Date.now() }); if (d.host.jobs.length > 30) d.host.jobs.shift(); } return { ok: true }; } if (d.host && [25, 110].includes(p.l4.dport)) return this.mail(d, q); if (d.host && p.l4.dport === 49) return this.account(d, q) || { err: 'key' }; return d.host ? { status: 200, body: d.host.page } : { ok: true }; }
 
   /* ---------- DHCP ---------- */
   dhcpServer(d, l, p) {

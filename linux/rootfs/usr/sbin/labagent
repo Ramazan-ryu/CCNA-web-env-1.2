@@ -1,0 +1,13 @@
+#!/bin/sh
+# Talks to the web page: brings back the files of the last time, saves them after a change, and tells which ports are open.
+H=169.254.77.1 D="/root /home /etc /var/www /usr/local /opt /srv"; cd /
+[ -f /run/back ] || { nc -w 8 $H 7002 </dev/null >/run/back 2>/dev/null; [ -s /run/back ] && tar xzf /run/back -C / 2>/dev/null; : > /run/back; touch /run/saved; }
+[ "$1" = once ] && exit
+while :; do
+  if [ -n "$(find $D \( -type f -o -type d \) -newer /run/saved 2>/dev/null | head -n 1)" ]; then
+    touch /run/next; tar czf /run/files $D --exclude etc/size --exclude etc/hostname --exclude etc/resolv.conf --exclude etc/hosts 2>/dev/null
+    [ "$(stat -c %s /run/files)" -lt 15000000 ] && nc -w 8 $H 7001 </run/files >/dev/null 2>&1 && mv /run/next /run/saved; rm -f /run/files
+  fi
+  netstat -ltn 2>/dev/null | awk '/LISTEN/ { n = split($4, a, ":"); print a[n] }' | sort -un | nc -w 3 $H 7003 >/dev/null 2>&1
+  sleep 2
+done
