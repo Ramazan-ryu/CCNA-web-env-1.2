@@ -43,7 +43,7 @@ HOOK.wrap = (net, d, l, pkt, fail) => {
 };
 function seal(net, d, x, inner) {
   const sa = store(d, 'sa').get(x.peer + '|' + x.sel); if (sa) { sa.enc++; const p = { src: x.local, dst: x.peer, ttl: 255, inner, sealed: true }; net.sendIp(d, sa.nat ? { ...p, proto: 'udp', l4: { sport: 4500, dport: 4500, data: { esp: { spi: sa.out } } } } : { ...p, proto: 'esp', esp: { spi: sa.out } }); return; }
-  const why = store(d, 'ikeWhy').get(x.peer); net.drop(d, `No IPsec tunnel to ${x.peer} yet${why ? ` (last attempt: ${why})` : ''}. The negotiation starts and this packet is lost`, inner); start(net, d, x);
+  const why = store(d, 'ikeWhy').get(x.peer); net.drop(d, `No IPsec tunnel to ${x.peer} yet${why ? ` (last attempt: ${why})` : ''}. The negotiation starts and this packet is lost`, inner); net.delayed = (net.delayed || 0) + 1; start(net, d, x);
 }
 const say = (net, d, src, dst, ports, data) => net.sendIp(d, { src, dst, proto: 'udp', ttl: 255, sealed: true, l4: { sport: ports[0], dport: ports[1], data } });
 const failed = (net, d, peer, why) => { const x = store(d, 'ikeP').get(peer); store(d, 'ikeWhy').set(peer, why); store(d, 'ikeP').delete(peer); net.syslog(d, x && x.v2 ? `%IKEV2-3-NEG_ABORT: Negotiation with ${peer} aborted: ${why}` : `%CRYPTO-6-IKMP_MODE_FAILURE: Processing of Main mode with peer at ${peer} failed: ${why}`); };
