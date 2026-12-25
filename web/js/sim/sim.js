@@ -175,7 +175,7 @@ export class Sim {
   apState(id) { const m = this.map.get(id); return !m.mgr ? null : { ip: m.mgr.ifs[NIC].ip, wlc: m.join ? this.net.get(m.join).name : null }; }
   askRadius(id, user, pass) { const d = this.dev(id); return ask(this.net, d, 'radius', d.host.wlc.radius, user, pass); }
   /** Changes one part of a computer's settings */
-  host(id, v) { Object.assign(this.dev(id).host, v); this.save(); }
+  host(id, v) { Object.assign(this.dev(id).host, v); if (v.flows) this.net.changed(); this.save(); }
   /* ---------- mail ---------- */
   sendMail(id, m) {
     const d = this.dev(id), a = d.host.mail, ip = a.srv && this.net.resolve(d, a.srv); if (!ip) return 'dns'; const mail = { from: a.addr, to: m.to, subj: m.subj, text: m.text }, r = this.net.tcp(d, ip, 25, { mail }); if (r.state !== 'open') return r.state; let x = r.res || {};
