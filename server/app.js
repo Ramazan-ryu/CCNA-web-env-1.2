@@ -33,7 +33,7 @@ export function createApp(conf) {
   const username = u => { const v = String(u || '').trim(); if (!/^[A-Za-z0-9._@-]{2,64}$/.test(v)) fail('USERNAME_INVALID', 422); return v; };
 
   app.use((req, res, next) => {
-    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-src https://www.youtube-nocookie.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer'); if (secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     next();
   });

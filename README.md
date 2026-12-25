@@ -23,6 +23,7 @@ To build your own, add devices from the left, connect them with **Cable**, then 
 
 - **Computers** (Linux or Windows): desktop with network settings, terminal, browser, services and a console app. In the terminal, `nmtui`, `nmcli`, `ip`, `ipconfig` and `netsh` change the same settings.
 - **Cables:** copper straight-through and cross-over, fiber optic (gigabit ports), serial and console. Automatic picks the right copper cable.
+- **Subnetting:** its own tab with 8 short lessons, exercises that explain every answer, a 10-question exam, a calculator and a VLSM planner that can turn a plan into a configured lab. IPv4 only. The **Videos** part plays the free English course of the YouTube channel [Subnetting.net](https://www.youtube.com/@Subnettingnet/courses) in YouTube's own player; the lessons and exercises here are our own.
 - **Several cables at once:** connect two network devices and enter the number of cables, up to 16. Missing ports are added. **Join them into one EtherChannel** also types the LACP commands on both devices.
 - **EtherChannel:** `channel-group 1 mode active` on switches and routers. On a router the address belongs on `interface port-channel 1`, or on `port-channel 1.10` for a VLAN. Eight cables carry traffic; with LACP eight more wait as a reserve. `show etherchannel summary` also says why a port is not in the bundle.
 - **Backup gateways:** `standby` (HSRP versions 1 and 2), `vrrp` and `glbp` on routers and layer 3 switches, with `track` to watch the uplink. Try the starter **Backup gateways**.

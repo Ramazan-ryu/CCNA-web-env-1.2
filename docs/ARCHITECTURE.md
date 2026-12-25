@@ -41,6 +41,7 @@ The browser never learns the EVE-NG address, account or console ports. (Administ
 | Real Linux, website only | `web/js/vm.js`, `vmnet.js`, `web/vm/`, `linux/` | v86 emulates a PC in the browser. `vmnet.js` is the other end of its network card: it answers ARP and DHCP and turns its ICMP, DNS and TCP into packets of the simulator. Connections work both ways, and `vmfiles.js` keeps its files in the browser (IndexedDB). `linux/build.sh` builds the kernel and the disk |
 | Calls between people | `web/js/people.js`, `rtc.js` | WebRTC without a signalling server: the two codes carry the compressed session descriptions |
 | Working together, website only | `web/js/share.js`, `merge.js` | The host's browser is the centre. Changes travel over WebRTC data channels, and `merge.js` joins edits of different parts of a lab |
+| Subnetting page | `web/js/subnet.js`, `learn.js` | Arithmetic, exercises and planner without DOM, and the page itself |
 | Physical view, website only | `web/js/physical.js`, `sim/place.js` | Buildings, rooms, racks and cable lengths |
 | Protocols, website only | `web/js/sim/routing.js`, `vpn.js`, `qos.js`, `ops.js`, `fhrp.js` | Routing, tunnels, quality of service with streams, NTP and SNMP, backup gateways |
 | Drawing tools | `web/js/overlay.js`, `palette.js`, `simmode.js`, `simextra.js` | Selecting, aligning and zones; colours; the packet player; panels for surroundings, cables, goals and versions |
