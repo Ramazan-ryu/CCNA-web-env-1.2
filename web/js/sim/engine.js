@@ -434,7 +434,7 @@ class Net {
         if (t.o.defaultOrig && (t.o.defaultOrig === 'always' || t.d.c.statics.some(s => s.fam === v && s.len === 0 && this.resolveStatic(t.d, s)))) pre.push([six ? '::/0' : '0.0.0.0/0', 1, six ? 'OE2' : 'O*E2']); const E2 = six ? 'OE2' : 'O E2';
         if (t.o.redist.static) for (const s of t.d.c.statics) if (s.fam === v && s.len && this.resolveStatic(t.d, s)) pre.push([s.net + '/' + s.len, 20, E2]);
         if (t.o.redist.connected) for (const c of t.d.rt.conn) if (c.fam === v && c.code === 'C') pre.push([c.net + '/' + c.len, 20, E2]);
-        if (HOOK.redist && !six) for (const k of ['rip', 'eigrp', 'bgp']) if (t.o.redist[k]) for (const e of HOOK.redist(this, t.d, k, t.o.redist[k])) if (e.len) pre.push([e.net + '/' + e.len, t.o.redist[k].metric ? t.o.redist[k].metric[0] : k === 'bgp' ? 1 : 20, E2]);
+        if (HOOK.redist) for (const k of ['rip', 'eigrp', 'bgp']) if (t.o.redist[k]) for (const e of HOOK.redist(this, t.d, k, t.o.redist[k], v)) if (e.len) pre.push([e.net + '/' + e.len, t.o.redist[k].metric ? t.o.redist[k].metric[0] : k === 'bgp' ? 1 : 20, E2]);
         for (const [k, m, code] of pre) { const c = ext.get(k); if (!c || m < c.cost || (m === c.cost && p.cost < c.fwd)) ext.set(k, { rank: 2, code, cost: m, fwd: p.cost, hops: [...p.hops] }); else if (m === c.cost && p.cost === c.fwd) c.hops.push(...p.hops); }
       }
       for (const [k, e] of ext) merge(r.tab, k, e);
