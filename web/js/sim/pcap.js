@@ -10,7 +10,7 @@ function dhcp(m) {
 const dns = (x, id) => { const q = name(x.q), r = x.dns === 'response'; return [...u16(id), ...(r ? [0x81, x.a ? 0x80 : 0x83] : [1, 0]), 0, 1, 0, r && x.a ? 1 : 0, 0, 0, 0, 0, ...q, 0, 1, 0, 1, ...(r && x.a ? [0xc0, 12, 0, 1, 0, 1, 0, 0, 14, 16, 0, 4, ...v4(x.a)] : [])]; };
 /* what a program would say on the wire, in short; passwords are left out */
 function words(l, inner) {
-  if (l.data && l.data.esp) return esp({ esp: l.data.esp, inner }); if (l.data && l.data.ike) return [...(l.data.ck ? u32(l.data.ck) : [0, 0, 0, 0]), 0, 0, 0, 0, ...Array(8).fill(0), 1, 16, l.data.ike[0] === 'Q' ? 32 : 2, 0, 0, 0, 0, 0, 0, 0, 0, 28];
+  if (l.data && l.data.esp) return esp({ esp: l.data.esp, inner }); if (l.data && l.data.ike) return [...(l.data.ck ? u32(l.data.ck) : [0, 0, 0, 0]), 0, 0, 0, 0, ...Array(8).fill(0), ...(/^[IA]\d/.test(l.data.ike) ? [33, 32, l.data.ike[0] === 'I' ? 34 : 35] : [1, 16, l.data.ike[0] === 'Q' ? 32 : 2]), 0, 0, 0, 0, 0, 0, 0, 0, 28];
   const x = l.data || {}, port = [l.sport, l.dport]; if (x.op) return dhcp(x); if (x.dns) return dns(x, l.sport === 53 ? l.dport : l.sport); if (x.syslog) return txt(`<189>${x.syslog}`); if (x.tftp) return x.name ? [0, x.tftp === 'put' ? 2 : 1, ...txt(x.name), 0, ...txt('octet'), 0] : [0, 4, 0, 0];
   if (x.req !== undefined) return typeof x.req === 'string' && port.includes(80) ? txt(`${x.req.trim()} HTTP/1.1\r\nHost: lab\r\n\r\n`) : txt('[simulated request]\r\n'); if (x.res) return x.res.status ? (b => txt(`HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${b.length}\r\n\r\n`).concat(b))(txt(x.res.body || '').slice(0, 1200)) : txt('[simulated answer]\r\n'); return [];
 }
