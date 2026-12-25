@@ -69,9 +69,9 @@ const HOSTS = ['wlc', 'printer', 'pc', 'laptop', 'server', 'phone', 'iot', 'ipph
 const SERVE = { 53: 1, 67: 0, 69: 1, 514: 1, 1812: 1, 5246: 1 }; // UDP services a computer can offer
 const isSwitch = d => d.kind === 'switch' || d.kind === 'l3switch';
 const isIos = d => d.kind === 'router' || isSwitch(d);
-const short = n => n.replace('TenGigabitEthernet', 'Te').replace('GigabitEthernet', 'Gi').replace('FastEthernet', 'Fa').replace('Ethernet', 'Et').replace('Serial', 'Se').replace('Loopback', 'Lo').replace('Vlan', 'Vl').replace('Port-channel', 'Po');
+const short = n => n.replace('Tunnel', 'Tu').replace('Management', 'Ma').replace('TenGigabitEthernet', 'Te').replace('GigabitEthernet', 'Gi').replace('FastEthernet', 'Fa').replace('Ethernet', 'Et').replace('Serial', 'Se').replace('Loopback', 'Lo').replace('Vlan', 'Vl').replace('Port-channel', 'Po');
 const BCAST = 'ffff.ffff.ffff';
-const BW = i => i.kind === 'serial' ? 1544 : i.name.startsWith('Ten') ? 10000000 : i.name.startsWith('Fast') ? 100000 : i.kind === 'loop' ? 8000000 : 1000000;
+const BW = i => i.kind === 'serial' ? 1544 : i.name.startsWith('Ten') ? 10000000 : i.name.startsWith('Fast') ? 100000 : i.kind === 'loop' ? 8000000 : i.kind === 'tun' ? 100 : 1000000;
 
 const newSw = () => ({ mode: 'dynamic auto', access: 1, native: 1, allowed: null, nonegotiate: false, voice: null, portfast: false, bpduguard: false, stpCost: null,
   ps: { on: false, max: 1, violation: 'shutdown', sticky: false, macs: [], count: 0 } });
@@ -83,6 +83,10 @@ const newConf = kind => ({
 });
 const newRt = () => ({ mac: new Map(), arp: new Map(), nat: [], bind: new Map(), rib: [], stp: {}, ospf: {}, hsrp: {}, pend: new Map(), reg: new Map(), sess: new Map(), snoop: new Map(), fwlog: [], log: [], bootAt: Date.now() });
 
+/** Where packets for nowhere go: a route to Null0 drops them */
+const NULL0 = { name: 'Null0', kind: 'null', up: true, ip: null, v6: [], members: [], hsrp: {} };
+/** Parts that live in other files (routing.js, vpn.js, asa.js) put themselves here */
+export const HOOK = { igp: [], bgp: null, tunnels: null, far: null, wrap: null, unwrap: null, ike: null, clear: null, asa: null, mac: null };
 class Net {
   constructor() {
     this.devs = new Map(); this.links = []; this.notes = []; this.log = []; this.queue = [];
@@ -149,8 +153,8 @@ class Net {
 
   /* ---------- control plane ---------- */
   recompute() {
-    const before = new Map(); const nbBefore = new Map();
-    for (const d of this.devs.values()) { for (const i of Object.values(d.ifs)) before.set(i, i.up); nbBefore.set(d, d.rt.ospfNb || []); }
+    const before = new Map(); const nbBefore = new Map(), adjBefore = new Map();
+    for (const d of this.devs.values()) { for (const i of Object.values(d.ifs)) before.set(i, i.up); nbBefore.set(d, d.rt.ospfNb || []); adjBefore.set(d, d.rt.adj || new Map()); }
     const all = [...this.devs.values()];
     for (const d of all) for (const i of Object.values(d.ifs)) { i.po = null; i.members = []; i.trunk = false; i.up = this.physUp(d, i); }
     for (const d of all) if (d.kind === 'ipphone') { const p = this.peer(d.ifs.FastEthernet0); d.rt.vv = p && isSwitch(p.d) && p.i.l2 && p.i.sw.mode !== 'trunk' && p.i.sw.voice || null; }
@@ -164,9 +168,7 @@ class Net {
       else if (i.kind === 'sub') { const p = d.ifs[i.name.split('.')[0]]; i.up = d.on && !i.shutdown && !!p && p.up && !p.shutdown; }
     }
     this.hsrp(all);
-    for (const d of all) this.connected(d);
-    this.ospf(all);
-    for (const d of all) this.buildRib(d);
+    this.routes(all);
     const sig = JSON.stringify(all.map(d => [d.id, d.on, Object.values(d.ifs).filter(i => i.up).map(i => [i.name, i.ip, i.len, i.l2, i.trunk, i.sw.access, i.sw.native, i.sw.allowed, i.sw.voice, i.v6, i.encap]), Object.entries(d.rt.stp).map(([v, s]) => [v, Object.entries(s.ports).map(([n, p]) => n + p.state)]), Object.entries(d.rt.hsrp).map(([k, h]) => k + h.state)]));
     if (sig !== this.sig) { this.sig = sig; for (const d of all) { d.rt.mac.clear(); d.rt.arp.clear(); } }
     for (const d of all) if (isIos(d) && d.on) {
@@ -177,7 +179,29 @@ class Net {
       const was = nbBefore.get(d), is = d.rt.ospfNb || [];
       for (const n of is) if (n.state === 'FULL' && !was.some(w => w.rid === n.rid && w.ifc === n.ifc && w.state === 'FULL')) this.syslog(d, `%OSPF-5-ADJCHG: Process ${n.pid}, Nbr ${n.rid} on ${n.ifc} from LOADING to FULL, Loading Done`);
       for (const w of was) if (w.state === 'FULL' && !is.some(n => w.rid === n.rid && w.ifc === n.ifc && n.state === 'FULL')) this.syslog(d, `%OSPF-5-ADJCHG: Process ${w.pid}, Nbr ${w.rid} on ${w.ifc} from FULL to DOWN, Neighbor Down: Dead timer expired`);
+      const a0 = adjBefore.get(d), a1 = d.rt.adj || new Map(); for (const [k, m] of a1) if (!a0.has(k)) this.syslog(d, m[0]); for (const [k, m] of a0) if (!a1.has(k)) this.syslog(d, m[1]);
     }
+  }
+  /** Routing tables. Tunnels, BGP and redistribution lean on routes that come from each other, so those labs are computed until nothing moves. */
+  routes(all) {
+    const ios = all.filter(d => d.on && isIos(d)), deep = ios.some(d => Object.values(d.ifs).some(i => i.kind === 'tun') || (d.c.rp && (d.c.rp.bgp || d.c.rp.mix)) || Object.values(d.c.ospf).some(o => Object.keys(o.redist).some(k => k !== 'static' && k !== 'connected' && o.redist[k])));
+    for (const d of all) { d.rt.rib = []; d.rt.dyn = []; d.rt.bgpR = []; d.rt.adj = new Map(); } let last = '';
+    for (let k = 0; k < (deep ? 9 : 1); k++) {
+      for (const d of all) d.rt.adj = new Map(); if (HOOK.tunnels) HOOK.tunnels(this, ios); for (const d of all) { this.connected(d); d.rt.dyn = []; d.rt.bgpR = []; }
+      this.ospf(all); this.ospf(all, 6); for (const f of HOOK.igp) f(this, ios); for (const d of all) this.buildRib(d);
+      if (deep && HOOK.bgp) { HOOK.bgp(this, ios); for (const d of ios) if (d.rt.bgpR.length) this.buildRib(d); }
+      if (deep) { const sig = JSON.stringify(ios.map(d => [Object.values(d.ifs).filter(i => i.kind === 'tun').map(i => i.up), d.rt.rib.map(r => [r.net, r.len, r.code, r.metric, r.nhs.map(n => [n.nh, n.ifc.name])])])); if (sig === last) break; last = sig; }
+    }
+  }
+  /** Follows the routing tables from one device to an address. Returns the device that owns it and the number of hops. */
+  walk(d, dst, pkt = null) {
+    let at = d, from = null; this.dry = true;
+    try { for (let n = 0; n < 32; n++) {
+      if (at !== d || n) { if (this.isLocal(at, null, dst)) return { d: at, hops: n, i: from }; if (!(isIos(at) ? at.c.ipRouting : at.host && at.host.forward)) return null; } else if (this.isLocal(at, null, dst)) return { d: at, hops: 0, i: null };
+      const r = this.route(at, dst); if (!r || ['loop', 'null'].includes(r.ifc.kind)) return null; const nh = r.nh || dst, x = this.neighbors(at, r.ifc).find(x => this.owns(x.d, x.i, nh) || this.hsrpActive(x.d, x.i).some(h => h.ip === nh)); if (!x) return null;
+      if (pkt && fam(dst) === 4) { if (at !== d && isIos(at) && (at.asa ? HOOK.asa && !HOOK.asa.pass(this, at, from, r.ifc, pkt) : r.ifc.aclOut && !this.acl(at, r.ifc.aclOut, pkt))) return null; if (isIos(x.d) && !x.d.asa && x.i.aclIn && !this.acl(x.d, x.i.aclIn, pkt)) return null; }
+      at = x.d; from = x.i;
+    } return null; } finally { this.dry = false; }
   }
   physUp(d, i) {
     if (i.kind !== 'eth' && i.kind !== 'serial') return false;
@@ -224,10 +248,14 @@ class Net {
     const o = this.logical(f.i).sw; if (p.sw.nonegotiate || o.nonegotiate) return false;
     return m === 'dynamic desirable' ? o.mode !== 'access' : (o.mode === 'trunk' || o.mode === 'dynamic desirable');
   }
-  carries(d, p, v) { return !!d.c.vlans[v] && (p.trunk ? (!p.sw.allowed || p.sw.allowed.includes(v)) : p.sw.access === v || this.voice(p, v)); }
+  carries(d, p, v) { return !!d.c.vlans[v] && (p.trunk ? (!p.sw.allowed || p.sw.allowed.includes(v)) : this.acc(p) === v || this.voice(p, v)); }
   /* a switch port talks to the phone in the voice VLAN with tags, to the PC behind it without */
   voice(p, v) { if (p.trunk || p.sw.voice !== v || p.kind !== 'eth') return false; const f = this.peer(p); return !!f && f.d.kind === 'ipphone'; }
-  outTag(p, v) { return v !== (p.trunk ? p.sw.native : p.sw.access) ? v : null; }
+  outTag(p, v) { return v !== (p.trunk ? p.sw.native : this.acc(p)) ? v : null; }
+  /** The VLAN of an access port: the one a RADIUS server gave, or the configured one */
+  acc(p) { return (p.dot && p.dot.ok && p.dot.vlan) || p.sw.access; }
+  /** An 802.1X port stays closed until the device behind it is known */
+  locked(d, p) { const o = p.dot1x; return !!o && !p.trunk && !!d.c.x && !!d.c.x.dot1x && (o.mode === 'force-unauthorized' || (o.mode === 'auto' && !(p.dot && p.dot.ok))); }
   fwd(d, p, v) { const s = d.rt.stp[v]; if (!s) return true; const q = s.ports[p.name]; return !q || q.state === 'FWD'; }
   stp(all) {
     const sws = all.filter(d => isSwitch(d) && d.on); const vl = new Set();
@@ -281,7 +309,7 @@ class Net {
     const out = [], seen = new Set(), todo = [];
     const emit = (i, tag) => { if (i && i.up) { const p = this.peer(i); if (p && p.i.up) todo.push([p.d, p.i, tag]); } };
     const flood = (s, v, not) => { for (const p of this.swPorts(s)) if (p !== not && p.up && this.carries(s, p, v) && this.fwd(s, p, v)) emit(this.phys(p), this.outTag(p, v)); };
-    if (!lif.up) return out;
+    if (!lif.up) return out; if (lif.kind === 'tun') return HOOK.far ? HOOK.far(this, d, lif) : out;
     if (lif.kind === 'svi') { const v = +lif.name.slice(4); seen.add(d.id + '|' + v); flood(d, v, null); }
     else if (lif.kind === 'sub') { const p = d.ifs[lif.name.split('.')[0]]; emit(this.phys(p), lif.native ? null : lif.encap); }
     else if (lif.kind !== 'loop') emit(this.phys(lif), null);
@@ -297,7 +325,7 @@ class Net {
     }
     return out;
   }
-  ingress(p, tag) { return p.trunk ? (tag == null ? p.sw.native : tag) : (tag == null || tag === p.sw.access ? p.sw.access : this.voice(p, tag) ? tag : null); }
+  ingress(p, tag) { return p.trunk ? (tag == null ? p.sw.native : tag) : (tag == null || tag === this.acc(p) ? this.acc(p) : this.voice(p, tag) ? tag : null); }
   hsrp(all) {
     const done = new Set();
     for (const d of all) for (const i of Object.values(d.ifs)) for (const g of Object.keys(i.hsrp)) {
@@ -328,43 +356,45 @@ class Net {
       for (const a of i.v6) r.push({ fam: 6, net: netOf(a.ip, a.len), len: a.len, code: 'C', ad: 0, metric: 0, nhs: [{ ifc: i }] }, ...(a.len < 128 ? [{ fam: 6, net: a.ip, len: 128, code: 'L', ad: 0, metric: 0, nhs: [{ ifc: i }] }] : []));
     }
   }
-  ospf(all) {
-    const R = [];
+  /** OSPF for IPv4 (v = 4) and OSPFv3 for IPv6 (v = 6): the same algorithm with other addresses */
+  ospf(all, v = 4) {
+    const R = [], six = v === 6, K = six ? 'ospf3' : 'ospf', set = i => six ? i.o3 || {} : { cost: i.ospfCost, prio: i.ospfPrio, net: i.ospfNet, hello: i.hello, dead: i.dead, on: i.ospf }, prio = i => set(i).prio ?? 1, addr = i => six ? this.ll(i) : i.ip, nets = (i, loop) => six ? i.v6.map(a => [a.ip, loop ? 128 : a.len]) : [[i.ip, loop ? 32 : i.len]];
     for (const d of all) {
-      d.rt.ospf = {}; d.rt.ospfNb = []; d.rt.ospfRoutes = []; if (!d.on || !d.c.ipRouting) continue;
-      for (const pid of Object.keys(d.c.ospf)) {
-        const o = d.c.ospf[pid], ifs = [];
+      d.rt[K] = {}; d.rt[K + 'Nb'] = []; d.rt[K + 'Routes'] = []; const conf = six ? (d.c.rp || {}).ospf3 || {} : d.c.ospf; if (!d.on || !(six ? d.c.v6Routing : d.c.ipRouting)) continue;
+      for (const pid of Object.keys(conf)) {
+        const o = conf[pid], ifs = [];
         for (const i of this.l3Ifs(d)) {
-          if (!i.ip) continue; let area = null;
-          if (i.ospf && i.ospf.pid === +pid) area = i.ospf.area; else { const n = o.networks.find(n => wildMatch(i.ip, n.ip, n.wild)); if (n) area = n.area; }
+          if (six ? !i.v6on : !i.ip) continue; let area = null; const I = set(i);
+          if (I.on && I.on.pid === +pid) area = I.on.area; else if (!six) { const n = o.networks.find(n => wildMatch(i.ip, n.ip, n.wild)); if (n) area = n.area; }
           if (area === null) continue;
-          const type = i.kind === 'loop' ? (i.ospfNet || 'loopback') : i.ospfNet || (i.kind === 'serial' ? 'point-to-point' : 'broadcast');
+          const type = i.kind === 'loop' ? (I.net || 'loopback') : I.net || (i.kind === 'serial' || i.kind === 'tun' ? 'point-to-point' : 'broadcast');
           const pas = o.passiveDefault ? !o.noPassive.includes(i.name) : o.passive.includes(i.name);
-          ifs.push({ i, area, type, passive: pas || i.kind === 'loop', cost: i.ospfCost || (i.kind === 'loop' ? 1 : Math.max(1, Math.floor((o.refBw || 100) * 1000 / (i.bandwidth || (i.kind === 'svi' ? 1000000 : BW(i.members[0] || i)))))), hello: i.hello || 10, dead: i.dead || (i.hello || 10) * 4, nb: [] });
+          ifs.push({ i, area, type, passive: pas || i.kind === 'loop', cost: I.cost || (i.kind === 'loop' ? 1 : Math.max(1, Math.floor((o.refBw || 100) * 1000 / (i.bandwidth || (i.kind === 'svi' ? 1000000 : BW(i.members[0] || i)))))), hello: I.hello || 10, dead: I.dead || (I.hello || 10) * 4, nb: [] });
         }
         let rid = o.rid;
         if (!rid) { const lo = Object.values(d.ifs).filter(i => i.kind === 'loop' && i.up && i.ip), src = lo.length ? lo : this.l3Ifs(d).filter(i => i.ip); rid = src.map(i => i.ip).sort(cmpIp).pop(); }
         if (!rid) continue;
-        const r = { d, pid: +pid, o, rid, ifs, areas: [...new Set(ifs.map(x => x.area))], adj: [] }; d.rt.ospf[pid] = r; R.push(r);
+        const r = { d, pid: +pid, o, rid, ifs, areas: [...new Set(ifs.map(x => x.area))], adj: [] }; d.rt[K][pid] = r; R.push(r);
       }
     }
     const find = (d, i) => { for (const r of R) if (r.d === d) { const x = r.ifs.find(x => x.i === i); if (x) return { r, x }; } return null; };
     for (const r of R) for (const x of r.ifs) {
       if (x.passive) continue;
       for (const n of this.neighbors(r.d, x.i)) {
-        const t = find(n.d, n.i); if (!t || t.x.passive || t.x.area !== x.area || t.x.hello !== x.hello || t.x.dead !== x.dead || t.r.rid === r.rid || t.x.i.len !== x.i.len || !inNet(t.x.i.ip, x.i.ip, x.i.len)) continue;
+        const t = find(n.d, n.i); if (!t || t.x.passive || t.x.area !== x.area || t.x.hello !== x.hello || t.x.dead !== x.dead || t.r.rid === r.rid || (!six && (t.x.i.len !== x.i.len || !inNet(t.x.i.ip, x.i.ip, x.i.len)))) continue;
         x.nb.push(t);
       }
       if (x.type === 'broadcast') {
-        const el = [{ rid: r.rid, p: x.i.ospfPrio, ip: x.i.ip }, ...x.nb.map(t => ({ rid: t.r.rid, p: t.x.i.ospfPrio, ip: t.x.i.ip }))].filter(e => e.p > 0).sort((a, b) => b.p - a.p || cmpIp(b.rid, a.rid));
+        const el = [{ rid: r.rid, p: prio(x.i), ip: addr(x.i) }, ...x.nb.map(t => ({ rid: t.r.rid, p: prio(t.x.i), ip: addr(t.x.i) }))].filter(e => e.p > 0).sort((a, b) => b.p - a.p || cmpIp(b.rid, a.rid));
         x.dr = el[0] || null; x.bdr = el[1] || null;
       }
     }
     for (const r of R) for (const x of r.ifs) for (const t of x.nb) {
       const role = e => x.dr && x.dr.rid === e ? 'DR' : x.bdr && x.bdr.rid === e ? 'BDR' : 'DROTHER';
       const p2p = x.type !== 'broadcast', full = p2p || role(r.rid) !== 'DROTHER' || role(t.r.rid) !== 'DROTHER';
-      r.d.rt.ospfNb.push({ pid: r.pid, rid: t.r.rid, prio: p2p ? 0 : t.x.i.ospfPrio, state: full ? 'FULL' : '2WAY', role: p2p ? '-' : role(t.r.rid), addr: t.x.i.ip, ifc: x.i.name, area: x.area, dead: x.dead });
-      if ((x.type === 'broadcast') === (t.x.type === 'broadcast') && (p2p || x.dr)) r.adj.push({ to: t.r, area: x.area, cost: x.cost, hop: { nh: t.x.i.ip, ifc: x.i } });
+      if (six && full) r.d.rt.adj.set(`o3|${r.pid}|${t.r.rid}|${x.i.name}`, [`%OSPFv3-5-ADJCHG: Process ${r.pid}, Nbr ${t.r.rid} on ${x.i.name} from LOADING to FULL, Loading Done`, `%OSPFv3-5-ADJCHG: Process ${r.pid}, Nbr ${t.r.rid} on ${x.i.name} from FULL to DOWN, Neighbor Down: Dead timer expired`]);
+      r.d.rt[K + 'Nb'].push({ pid: r.pid, rid: t.r.rid, prio: p2p ? 0 : prio(t.x.i), state: full ? 'FULL' : '2WAY', role: p2p ? '-' : role(t.r.rid), addr: addr(t.x.i), ifc: x.i.name, area: x.area, dead: x.dead });
+      if ((x.type === 'broadcast') === (t.x.type === 'broadcast') && (p2p || x.dr)) r.adj.push({ to: t.r, area: x.area, cost: x.cost, hop: { nh: addr(t.x.i), ifc: x.i } });
     }
     /* SPF per area, then summaries through area 0 */
     const merge = (tab, key, e) => {
@@ -384,15 +414,15 @@ class Net {
         }
         r.spf[a] = dist;
         for (const [t, v] of dist) {
-          for (const x of t.ifs) if (x.area === a) { const l = x.type === 'loopback' ? 32 : x.i.len; merge(r.tab, netOf(x.i.ip, l) + '/' + l, { rank: 0, code: 'O', cost: v.cost + x.cost, hops: v.hops, area: a }); }
-          if (t.o.defaultOrig || t.o.redist.static || t.o.redist.connected) merge(r.tab, 'asbr:' + t.rid, { rank: 0, code: 'O', cost: v.cost, hops: v.hops, area: a });
+          for (const x of t.ifs) if (x.area === a) for (const [ip, l] of nets(x.i, x.type === 'loopback')) merge(r.tab, netOf(ip, l) + '/' + l, { rank: 0, code: 'O', cost: v.cost + x.cost, hops: v.hops, area: a });
+          if (t.o.defaultOrig || Object.values(t.o.redist).some(Boolean)) merge(r.tab, 'asbr:' + t.rid, { rank: 0, code: 'O', cost: v.cost, hops: v.hops, area: a });
         }
       }
     }
     const abr = r => r.areas.length > 1 && r.areas.includes(0);
     const spread = (area, filter) => {
       const adv = R.filter(b => abr(b) && b.areas.includes(area)).map(b => [b, [...b.tab].filter(([, e]) => filter(b, e))]);
-      for (const r of R) if (r.areas.includes(area) && !(area !== 0 && abr(r))) for (const [b, es] of adv) { if (b === r) continue; const v = r.spf[area].get(b); if (!v) continue; for (const [k, e] of es) merge(r.tab, k, { rank: 1, code: 'O IA', cost: v.cost + e.cost, hops: v.hops, area }); }
+      for (const r of R) if (r.areas.includes(area) && !(area !== 0 && abr(r))) for (const [b, es] of adv) { if (b === r) continue; const v = r.spf[area].get(b); if (!v) continue; for (const [k, e] of es) merge(r.tab, k, { rank: 1, code: six ? 'OI' : 'O IA', cost: v.cost + e.cost, hops: v.hops, area }); }
     };
     spread(0, (b, e) => e.rank === 0 && e.area !== 0);
     for (const a of new Set(R.flatMap(r => r.areas))) if (a !== 0) spread(a, (b, e) => e.area !== a);
@@ -401,22 +431,23 @@ class Net {
       for (const t of R) {
         if (t === r) continue; const p = r.tab.get('asbr:' + t.rid); if (!p) continue;
         const pre = [];
-        if (t.o.defaultOrig && (t.o.defaultOrig === 'always' || t.d.c.statics.some(s => s.fam === 4 && s.len === 0 && this.resolveStatic(t.d, s)))) pre.push(['0.0.0.0/0', 1, 'O*E2']);
-        if (t.o.redist.static) for (const s of t.d.c.statics) if (s.fam === 4 && s.len && this.resolveStatic(t.d, s)) pre.push([s.net + '/' + s.len, 20, 'O E2']);
-        if (t.o.redist.connected) for (const c of t.d.rt.conn) if (c.fam === 4 && c.code === 'C') pre.push([c.net + '/' + c.len, 20, 'O E2']);
+        if (t.o.defaultOrig && (t.o.defaultOrig === 'always' || t.d.c.statics.some(s => s.fam === v && s.len === 0 && this.resolveStatic(t.d, s)))) pre.push([six ? '::/0' : '0.0.0.0/0', 1, six ? 'OE2' : 'O*E2']); const E2 = six ? 'OE2' : 'O E2';
+        if (t.o.redist.static) for (const s of t.d.c.statics) if (s.fam === v && s.len && this.resolveStatic(t.d, s)) pre.push([s.net + '/' + s.len, 20, E2]);
+        if (t.o.redist.connected) for (const c of t.d.rt.conn) if (c.fam === v && c.code === 'C') pre.push([c.net + '/' + c.len, 20, E2]);
+        if (HOOK.redist && !six) for (const k of ['rip', 'eigrp', 'bgp']) if (t.o.redist[k]) for (const e of HOOK.redist(this, t.d, k, t.o.redist[k])) if (e.len) pre.push([e.net + '/' + e.len, t.o.redist[k].metric ? t.o.redist[k].metric[0] : k === 'bgp' ? 1 : 20, E2]);
         for (const [k, m, code] of pre) { const c = ext.get(k); if (!c || m < c.cost || (m === c.cost && p.cost < c.fwd)) ext.set(k, { rank: 2, code, cost: m, fwd: p.cost, hops: [...p.hops] }); else if (m === c.cost && p.cost === c.fwd) c.hops.push(...p.hops); }
       }
       for (const [k, e] of ext) merge(r.tab, k, e);
-      for (const [k, e] of r.tab) if (!k.startsWith('asbr') && e.hops.length) { const [net, len] = k.split('/'); r.d.rt.ospfRoutes.push({ fam: 4, net, len: +len, code: e.code, ad: 110, metric: e.cost, nhs: e.hops }); }
+      for (const [k, e] of r.tab) if (!k.startsWith('asbr') && e.hops.length) { const [net, len] = k.split('/'); r.d.rt[K + 'Routes'].push({ fam: v, net, len: +len, code: e.code, ad: 110, metric: e.cost, nhs: e.hops }); }
     }
   }
   resolveStatic(d, s, depth = 0) {
-    if (s.ifc) { const i = d.ifs[s.ifc]; return i && i.up && !i.l2 ? { nh: s.nh || null, ifc: i, direct: !s.nh } : null; }
+    if (s.ifc === 'Null0') return { nh: null, ifc: NULL0, direct: true }; if (s.ifc) { const i = d.ifs[s.ifc]; return i && i.up && !i.l2 ? { nh: s.nh || null, ifc: i, direct: !s.nh } : null; }
     const c = d.rt.conn.find(c => c.code === 'C' && c.fam === s.fam && inNet(s.nh, c.net, c.len)); if (c) return { nh: s.nh, ifc: c.nhs[0].ifc };
     if (depth > 4) return null;
     const via = [...d.c.statics.filter(o => o !== s && o.fam === s.fam && o.len && inNet(s.nh, o.net, o.len)).sort((a, b) => b.len - a.len)];
     for (const o of via) { const r = this.resolveStatic(d, o, depth + 1); if (r) return r.direct ? { nh: s.nh, ifc: r.ifc } : r; }
-    const o = d.rt.ospfRoutes.filter(o => o.fam === s.fam && o.len && inNet(s.nh, o.net, o.len)).sort((a, b) => b.len - a.len)[0];
+    const o = [...d.rt.ospfRoutes, ...(d.rt.ospf3Routes || []), ...(d.rt.dyn || [])].filter(o => o.fam === s.fam && o.len && inNet(s.nh, o.net, o.len)).sort((a, b) => b.len - a.len)[0];
     return o ? o.nhs[0] : null;
   }
   buildRib(d) {
@@ -426,8 +457,8 @@ class Net {
     } else {
       if (!d.c.ipRouting && d.c.gateway) { const r = this.resolveStatic(d, { fam: 4, nh: d.c.gateway }); if (r) cand.push({ fam: 4, net: '0.0.0.0', len: 0, code: 'S*', ad: 1, metric: 0, nhs: [r] }); }
       for (const s of d.c.statics) { if (s.fam === 4 && !d.c.ipRouting) continue; const r = this.resolveStatic(d, s); if (r) cand.push({ fam: s.fam, net: s.net, len: s.len, code: s.len ? 'S' : 'S*', ad: s.ad, metric: 0, nhs: [s.nh && !s.ifc ? { ...r, show: s.nh } : r], direct: r.direct }); }
-      for (const i of this.l3Ifs(d)) if (i.dhcp && i.dhcpGw) cand.push({ fam: 4, net: '0.0.0.0', len: 0, code: 'S*', ad: 254, metric: 0, nhs: [{ nh: i.dhcpGw, ifc: i }] });
-      cand.push(...d.rt.ospfRoutes);
+      for (const i of this.l3Ifs(d)) if (i.dhcp && i.dhcpGw && !i.dhcpNoGw) cand.push({ fam: 4, net: '0.0.0.0', len: 0, code: 'S*', ad: 254, metric: 0, nhs: [{ nh: i.dhcpGw, ifc: i }] });
+      cand.push(...d.rt.ospfRoutes, ...d.rt.ospf3Routes, ...d.rt.dyn, ...d.rt.bgpR);
     }
     const best = new Map();
     for (const r of cand) { const k = r.net + '/' + r.len, c = best.get(k); if (!c || r.ad < c.ad) best.set(k, { ...r, nhs: [...r.nhs] }); else if (r.ad === c.ad && r.code === c.code && r.code[0] === 'S') c.nhs.push(...r.nhs); }
@@ -462,10 +493,12 @@ class Net {
     this.l3Rx(d, l, f);
   }
   swRx(d, i, f) {
-    const p = this.logical(i), v = this.ingress(p, f.vlan);
+    if (f.type === 'eapol') return; const p = this.logical(i), v = this.ingress(p, f.vlan);
     if (v == null) return this.drop(d, `Access port ${short(p.name)} dropped a frame tagged VLAN ${f.vlan}`, f);
     if (!this.carries(d, p, v)) return this.drop(d, d.c.vlans[v] ? `VLAN ${v} is not allowed on ${short(p.name)}` : `VLAN ${v} does not exist on ${d.name}`, f);
     if (!this.fwd(d, p, v)) return this.drop(d, `${short(p.name)} is blocked by spanning tree in VLAN ${v}`, f);
+    if (this.locked(d, p)) return this.drop(d, `802.1X keeps ${short(p.name)} closed: ${p.dot && p.dot.why || 'nobody has signed in'}`, f);
+    if (i.macIn && f.type !== 'ipv4' && HOOK.mac && !HOOK.mac(d, i.macIn, f)) return this.drop(d, `MAC access list ${i.macIn} on port ${short(i.name)} denied a frame from ${f.src}`, f);
     const ps = p.sw.ps;
     if (ps.on && !p.trunk && !ps.macs.some(m => m.mac === f.src)) {
       if (ps.macs.length < ps.max) { ps.macs.push({ mac: f.src, type: ps.sticky ? 'SecureSticky' : 'SecureDynamic' }); }
@@ -479,17 +512,18 @@ class Net {
     /* access list on the port itself, then the VLAN access map */
     if (f.type === 'ipv4' && i.aclIn && !this.acl(d, i.aclIn, f.data)) return this.drop(d, `Access list ${i.aclIn} on port ${short(i.name)} denied ${f.data.src} to ${f.data.dst}`, f.data);
     d.rt.mac.set(v + '|' + f.src, p.name);
-    if (f.type === 'ipv4' && !this.vlanMap(d, v, f.data)) return;
+    if (d.c.x && !this.vlanMap(d, v, f)) return;
     if (d.c.x && !this.guarded(d, p, v, f)) return;
     const g = { ...f, vlan: null }, svi = d.ifs['Vlan' + v], l3 = svi && svi.up;
     const multi = f.dst === BCAST || /^(0100|3333)/.test(f.dst);
     if (l3 && (multi || f.dst === svi.mac || this.hsrpActive(d, svi).some(h => h.mac === f.dst))) { this.l3Rx(d, svi, g); if (!multi) return; }
     this.swOut(d, v, g, p, multi);
   }
-  vlanMap(d, v, pkt) {
+  vlanMap(d, v, f) {
+    const pkt = f.data, four = f.type === 'ipv4', who = four ? `${pkt.src} to ${pkt.dst}` : `a frame from ${f.src}`;
     const x = d.c.x, name = x && Object.keys(x.filters).find(n => x.filters[n].includes(v)), map = name && x.maps[name]; if (!map || !map.length) return true;
-    for (const e of map) if (!e.match.length || e.match.some(a => d.c.acls[a] && this.acl(d, a, pkt))) { if (e.action === 'drop') this.drop(d, `VLAN access map ${name} dropped ${pkt.src} to ${pkt.dst} in VLAN ${v}`, pkt); return e.action !== 'drop'; }
-    this.drop(d, `VLAN access map ${name} has no entry for ${pkt.src} to ${pkt.dst}`, pkt); return false;
+    if (!four && !map.some(e => e.mac)) return true; for (const e of map) if ((!e.match.length && !e.mac) || (four ? e.match.some(a => d.c.acls[a] && this.acl(d, a, pkt)) : (e.mac || []).some(a => HOOK.mac && HOOK.mac(d, a, f)))) { if (e.action === 'drop') this.drop(d, `VLAN access map ${name} dropped ${who} in VLAN ${v}`, pkt); return e.action !== 'drop'; }
+    this.drop(d, `VLAN access map ${name} has no entry for ${who}`, pkt); return false;
   }
   /* DHCP snooping lets server answers in on trusted ports only and notes who got which address; ARP inspection compares with those notes */
   guarded(d, p, v, f) {
@@ -501,7 +535,7 @@ class Net {
   }
   acl6(d, name, p) {
     const l = d.c.x && d.c.x.acl6[name]; if (!l || !l.some(r => !r.remark)) return true; const side = (s, ip) => s.any || inNet(ip, s.ip, s.len), port = (q, v) => !q || (q.op === 'eq' ? v === q.a : q.op === 'neq' ? v !== q.a : q.op === 'gt' ? v > q.a : q.op === 'lt' ? v < q.a : v >= q.a && v <= q.b);
-    for (const r of l) { if (r.remark || (r.proto !== 'ipv6' && r.proto !== p.proto) || !side(r.src, p.src) || !side(r.dst, p.dst) || (p.l4 && (!port(r.sport, p.l4.sport) || !port(r.dport, p.l4.dport))) || (r.icmp && r.icmp !== p.icmp.type)) continue; r.hits = (r.hits || 0) + 1; return r.action === 'permit'; } return false;
+    for (const r of l) { if (r.remark || (r.tr && !this.during(d, r.tr)) || (r.proto !== 'ipv6' && r.proto !== p.proto) || !side(r.src, p.src) || !side(r.dst, p.dst) || (p.l4 && (!port(r.sport, p.l4.sport) || !port(r.dport, p.l4.dport))) || (r.icmp && r.icmp !== p.icmp.type)) continue; r.hits = (r.hits || 0) + 1; return r.action === 'permit'; } return false;
   }
   swOut(d, v, f, from, multi) {
     const known = !multi && d.rt.mac.get(v + '|' + f.dst);
@@ -509,6 +543,7 @@ class Net {
     for (const o of this.swPorts(d)) if (o !== from && o.up && this.carries(d, o, v) && this.fwd(d, o, v)) this.swTx(d, o, v, f);
   }
   swTx(d, p, v, f) {
+    if (this.locked(d, p)) return;
     let i = p; if (p.kind === 'po') { const h = parseInt(f.src.slice(-1), 16) ^ parseInt(f.dst.slice(-1), 16); i = p.members[h % p.members.length]; p.tx++; }
     this.tx(d, i, { ...f, vlan: this.outTag(p, v) });
   }
@@ -522,7 +557,7 @@ class Net {
   /* ---------- layer 3 ---------- */
   l3Rx(d, l, f) {
     const mine = f.dst === BCAST || f.dst === '*' || f.dst === l.mac || (f.type === 'nd' && f.dst.startsWith('3333.')) || this.hsrpActive(d, l).some(h => h.mac === f.dst);
-    if (!mine) return;
+    if (!mine || f.type === 'eapol') return;
     if (f.type === 'arp' || f.type === 'nd') return this.arpRx(d, l, f);
     this.ipIn(d, l, f.data);
   }
@@ -534,7 +569,8 @@ class Net {
       const h = this.hsrpActive(d, l).find(h => h.ip === a.tip);
       if (this.owns(d, l, a.tip)) mac = l.mac; else if (h) mac = h.mac;
       else if (!v6 && l.nat === 'outside' && (d.c.nat.statics.some(s => s.global === a.tip) || d.rt.nat.some(n => n.ig === a.tip))) mac = l.mac;
-      else if (!v6 && isIos(d) && d.c.ipRouting && l.ip && !inNet(a.tip, l.ip, l.len)) { const r = this.route(d, a.tip); if (r && r.ifc !== l) mac = l.mac; }
+      else if (!v6 && d.asa && HOOK.asa.proxy(d, l, a.tip)) mac = l.mac;
+      else if (!v6 && isIos(d) && !d.asa && d.c.ipRouting && l.ip && !inNet(a.tip, l.ip, l.len)) { const r = this.route(d, a.tip); if (r && r.ifc !== l) mac = l.mac; }
       if (mac && a.sip) this.learn(d, l, a.sip, a.smac);
       if (mac) this.l3Tx(d, l, a.smac, f.type, { op: 'reply', sip: a.tip, smac: mac, tip: a.sip, tmac: a.smac }, mac);
     } else this.learn(d, l, a.sip, a.smac);
@@ -546,7 +582,7 @@ class Net {
   out(d, l, nh, pkt, fail) {
     const f = fam(pkt.dst), type = f === 4 ? 'ipv4' : 'ipv6';
     if (l.kind === 'serial') return this.l3Tx(d, l, '*', type, pkt);
-    if (l.kind === 'loop') return;
+    if (l.kind === 'loop' || l.kind === 'null') return; if ((l.kind === 'tun' || l.cmap) && HOOK.wrap && !pkt.sealed && HOOK.wrap(this, d, l, pkt, fail)) return;
     if (pkt.dst === '255.255.255.255' || (f === 4 && l.ip && l.len < 31 && pkt.dst === bcast(l.ip, l.len))) return this.l3Tx(d, l, BCAST, type, pkt);
     const e = d.rt.arp.get(nh); if (e && e.ifc === l.name) return this.l3Tx(d, l, e.mac, type, pkt);
     const send = mac => this.l3Tx(d, l, mac, type, pkt);
@@ -574,10 +610,11 @@ class Net {
   icmpErr(d, l, pkt, type) {
     if (pkt.proto === 'icmp' && !/^echo/.test(pkt.icmp.type)) return; if (pkt.src === '0.0.0.0') return;
     const src = l ? (fam(pkt.src) === 4 ? l.ip : (l.v6[0] || { ip: this.ll(l) }).ip) : null;
-    this.sendIp(d, { src, dst: pkt.src, proto: 'icmp', icmp: { type, orig: { src: pkt.src, dst: pkt.dst, proto: pkt.proto, id: pkt.proto === 'icmp' ? pkt.icmp.id : pkt.l4.sport, seq: pkt.icmp && pkt.icmp.seq, dport: pkt.l4 && pkt.l4.dport } } });
+    this.sendIp(d, { src, dst: pkt.src, proto: 'icmp', icmp: { type, orig: { src: pkt.src, dst: pkt.dst, proto: pkt.proto, id: this.sport(pkt), seq: pkt.icmp && pkt.icmp.seq, dport: pkt.l4 && pkt.l4.dport } } });
   }
-  ipIn(d, l, pkt) {
-    const v4 = fam(pkt.dst) === 4, back = v4 && d.rt.sess.size > 0 && this.session(d, l.nat === 'outside' ? this.natIn(d, pkt) : pkt);
+  ipIn(d, l, pkt, opened = false) {
+    if (d.asa && HOOK.asa) return HOOK.asa.in(this, d, l, pkt, opened); const v4 = fam(pkt.dst) === 4; if (l.cmap && !opened && HOOK.clear && !pkt.sealed && HOOK.clear(this, d, l, pkt)) return this.drop(d, `${pkt.src} to ${pkt.dst} arrived on ${short(l.name)} without encryption, but the crypto map asks for it`, pkt);
+    const back = opened || v4 && d.rt.sess.size > 0 && this.session(d, l.nat === 'outside' ? this.natIn(d, pkt) : pkt);
     if (isIos(d) && l.aclIn && v4 && !back && !this.checked(d, l, l.aclIn, pkt)) { this.drop(d, `Access list ${l.aclIn} inbound on ${short(l.name)} denied ${pkt.src} to ${pkt.dst}`, pkt); return this.icmpErr(d, l, pkt, 'prohibited'); }
     if (isIos(d) && l.acl6In && !v4 && !this.acl6(d, l.acl6In, pkt)) { this.drop(d, `IPv6 access list ${l.acl6In} inbound on ${short(l.name)} denied ${pkt.src} to ${pkt.dst}`, pkt); return this.icmpErr(d, l, pkt, 'prohibited'); }
     if (l.nat === 'outside') pkt = this.natIn(d, pkt); if (l.insIn && v4 && !back) this.remember(d, l.insIn, pkt);
@@ -588,7 +625,7 @@ class Net {
     if (pkt.ttl <= 1) { this.drop(d, `TTL expired at ${d.name}`, pkt); return this.icmpErr(d, l, pkt, 'ttl-exceeded'); }
     const r = this.route(d, pkt.dst, this.hash(pkt));
     if (!r) { this.drop(d, `${d.name} has no route to ${pkt.dst}`, pkt); return this.icmpErr(d, l, pkt, 'unreachable'); }
-    if (r.r.nhs[0].ifc.kind === 'loop' || r.ifc.name === 'Null0') return;
+    if (r.r.nhs[0].ifc.kind === 'loop') return; if (r.ifc.kind === 'null') { this.drop(d, `${d.name} has a route to ${pkt.dst} that ends in Null0`, pkt); return this.icmpErr(d, l, pkt, 'unreachable'); }
     let q = { ...pkt, ttl: pkt.ttl - 1 };
     if (l.nat === 'inside' && r.ifc.nat === 'outside') { q = this.natOut(d, r.ifc, q); if (!q) return this.drop(d, 'NAT pool is exhausted', pkt); }
     if (r.ifc.insOut && !v6 && !back) this.remember(d, r.ifc.insOut, pkt);
@@ -616,7 +653,7 @@ class Net {
     const side = (s, ip) => s.any || wildMatch(ip, s.ip, s.wild);
     const port = (p, v) => !p || (v != null && (p.op === 'eq' ? v === p.a : p.op === 'neq' ? v !== p.a : p.op === 'gt' ? v > p.a : p.op === 'lt' ? v < p.a : v >= p.a && v <= p.b));
     for (const r of a.rules) {
-      if (r.remark || !side(r.src, pkt.src)) continue;
+      if (r.remark || (r.tr && !this.during(d, r.tr)) || !side(r.src, pkt.src)) continue;
       if (a.type === 'extended' && !srcOnly) {
         if (r.proto !== 'ip' && r.proto !== pkt.proto) continue;
         if (!side(r.dst, pkt.dst)) continue;
@@ -624,15 +661,21 @@ class Net {
         if (r.established && !/ACK|RST/.test(pkt.l4.flags || '')) continue;
         if (r.icmp && r.icmp !== pkt.icmp.type) continue;
       }
-      r.hits = (r.hits || 0) + 1; this.hit = r; return r.action === 'permit';
+      if (!this.dry) { r.hits = (r.hits || 0) + 1; this.hit = r; } return r.action === 'permit';
     }
     return false;
   }
+  /** The clock of a device, and whether a time range of its configuration is running */
+  clock(d) { return new Date(Date.now() + (d.rt.clk || 0)); }
+  during(d, name) {
+    const t = ((d.c.x || {}).times || {})[name], n = this.clock(d); if (!t || (!t.abs && !t.per.length)) return false; if (t.abs && ((t.abs.from && +n < t.abs.from) || (t.abs.to && +n > t.abs.to))) return false; if (!t.per.length) return true;
+    const m = n.getHours() * 60 + n.getMinutes(), day = n.getDay(); return t.per.some(p => p.a <= p.b ? p.days.includes(day) && m >= p.a && m <= p.b : (p.days.includes(day) && m >= p.a) || (p.days.includes((day + 6) % 7) && m <= p.b));
+  }
   /* ---------- NAT ---------- */
-  sport(p) { return p.proto === 'icmp' ? (p.icmp.orig ? p.icmp.orig.id : p.icmp.id) : p.l4.sport; }
+  sport(p) { return p.proto === 'icmp' ? (p.icmp.orig ? p.icmp.orig.id : p.icmp.id) : p.l4 ? p.l4.sport : 0; }
   natOut(d, o, p) {
-    const port = this.sport(p), proto = p.proto, og = p.dst, ogp = proto === 'icmp' ? port : p.l4.dport;
-    const set = (ig, igp) => proto === 'icmp' ? { ...p, src: ig, icmp: { ...p.icmp, id: igp } } : { ...p, src: ig, l4: { ...p.l4, sport: igp } };
+    const port = this.sport(p), proto = p.proto, og = p.dst, ogp = p.l4 ? p.l4.dport : port;
+    const set = (ig, igp) => proto === 'icmp' ? { ...p, src: ig, icmp: { ...p.icmp, id: igp } } : { ...p, src: ig, ...(p.l4 ? { l4: { ...p.l4, sport: igp } } : {}) };
     const st = d.c.nat.statics.find(s => s.local === p.src && (!s.proto || (s.proto === proto && s.lport === port)));
     if (st) { const gp = st.proto ? st.gport : port; if (!d.rt.nat.some(n => n.ig === st.global && n.proto === proto && n.igp === gp && n.og === og)) d.rt.nat.push({ proto, il: p.src, ilp: port, ig: st.global, igp: gp, og, ogp, st: true }); return set(st.global, gp); }
     for (const r of d.c.nat.rules) {
@@ -654,8 +697,8 @@ class Net {
   }
   natIn(d, p) {
     if (fam(p.dst) === 6) return p;
-    const icmp = p.proto === 'icmp', port = icmp ? this.sport(p) : p.l4.dport, proto = icmp && p.icmp.orig ? p.icmp.orig.proto : p.proto;
-    const set = (il, ilp) => icmp ? { ...p, dst: il, icmp: p.icmp.orig ? { ...p.icmp, orig: { ...p.icmp.orig, src: il, id: ilp } } : { ...p.icmp, id: ilp } } : { ...p, dst: il, l4: { ...p.l4, dport: ilp } };
+    const icmp = p.proto === 'icmp', port = icmp ? this.sport(p) : p.l4 ? p.l4.dport : 0, proto = icmp && p.icmp.orig ? p.icmp.orig.proto : p.proto;
+    const set = (il, ilp) => icmp ? { ...p, dst: il, icmp: p.icmp.orig ? { ...p.icmp, orig: { ...p.icmp.orig, src: il, id: ilp } } : { ...p.icmp, id: ilp } } : { ...p, dst: il, ...(p.l4 ? { l4: { ...p.l4, dport: ilp } } : {}) };
     const st = d.c.nat.statics.find(s => s.global === p.dst && (!s.proto || (s.proto === proto && s.gport === port)));
     if (st) return set(st.local, st.proto ? st.lport : port);
     const e = d.rt.nat.find(n => !n.st && n.ig === p.dst && n.proto === proto && n.igp === port);
@@ -670,7 +713,9 @@ class Net {
       if (p.icmp.type === 'echo') { if (p.dst === '255.255.255.255') return; const rp = { src: p.dst, dst: p.src, proto: 'icmp', icmp: { type: 'echo-reply', id: p.icmp.id, seq: p.icmp.seq } }; if (l && l.ip && p.dst === bcast(l.ip, l.len) && l.len < 31) rp.src = l.ip; this.sendIp(d, rp); return; }
       return this.wake(d, l, p);
     }
+    if (['gre', 'esp'].includes(p.proto)) return HOOK.unwrap && isIos(d) ? HOOK.unwrap(this, d, l, p) : undefined;
     if (p.proto === 'udp') {
+      if (isIos(d) && HOOK.ike && p.l4.dport === 500) return HOOK.ike(this, d, l, p); if (isIos(d) && HOOK.unwrap && p.l4.dport === 4500 && p.l4.data && p.l4.data.esp) return HOOK.unwrap(this, d, l, { ...p, proto: 'esp', esp: p.l4.data.esp });
       if (p.l4.dport === 67) return this.dhcpServer(d, l, p);
       if (p.l4.dport === 53 && d.host && d.host.svc.dns) {
         const rec = d.host.records.find(r => r.name.toLowerCase() === p.l4.data.q.toLowerCase());
@@ -693,10 +738,10 @@ class Net {
     const h = d.host, m = p.l4.data || {}, port = p.l4.dport, back = data => { this.sendIp(d, { src: l && p.dst === bcast(l.ip || '0.0.0.0', l.len) ? l.ip : p.dst, dst: p.src, proto: 'udp', l4: { sport: port, dport: p.l4.sport, data } }); return true; };
     if (port === 69 && h.svc.tftp && m.tftp) { if (m.tftp === 'put') { h.files[m.name] = String(m.text).slice(0, 100000); return back({ tftp: 'ok' }); } return back(Object.hasOwn(h.files, m.name) ? { tftp: 'ok', text: h.files[m.name] } : { tftp: 'missing' }); }
     if (port === 514 && h.svc.syslog && m.syslog) { h.logs.push({ t: Date.now(), from: p.src, text: m.syslog }); if (h.logs.length > 300) h.logs.shift(); return true; }
-    if (port === 1812 && h.svc.aaa && m.radius) { const r = this.account(d, m); if (r) return back({ radius: r.ok ? 'accept' : 'reject', priv: r.priv }); this.drop(d, `${d.name} ignored a RADIUS request from ${p.src}: the shared key is different`, p); return true; }
+    if (port === 1812 && h.svc.aaa && m.radius) { const r = this.account(d, m); if (r) return back({ radius: r.ok ? 'accept' : 'reject', priv: r.priv, ...(r.vlan ? { vlan: r.vlan } : {}) }); this.drop(d, `${d.name} ignored a RADIUS request from ${p.src}: the shared key is different`, p); return true; }
     if (port === 5246 && h.wlc && m.capwap) return back({ capwap: 'join', wlc: d.id }); return false;
   }
-  account(d, q) { const a = d.host.aaa; if (q.key !== a.key) return null; const u = a.users.find(u => u.name === q.user && u.pass === q.pass); return u ? { ok: true, priv: u.priv } : { ok: false }; }
+  account(d, q) { const a = d.host.aaa; if (q.key !== a.key) return null; const u = a.users.find(u => u.name === q.user && u.pass === q.pass); return u ? { ok: true, priv: u.priv, ...(u.vlan ? { vlan: u.vlan } : {}) } : { ok: false }; }
   /* a mail server for one domain */
   mail(d, q) {
     const m = d.host.mailsrv, find = a => { const [n, dom] = String(a).toLowerCase().split('@'); return !dom || dom === m.domain.toLowerCase() ? m.users.find(u => u.name.toLowerCase() === n) : undefined; };
@@ -714,7 +759,7 @@ class Net {
   listens(d, p) {
     const port = p.l4.dport;
     if (d.host) return (d.host.svc.http && (port === 80 || port === 443)) || (d.host.svc.iot && port === 1883) || (d.host.svc.mail && (port === 25 || port === 110)) || (d.host.svc.aaa && port === 49) || (d.kind === 'printer' && port === 9100);
-    if (port === 2000) return d.c.cme.on && d.c.cme.src === p.dst;
+    if (d.asa) return HOOK.asa.listens(d, p); if (port === 2000) return d.c.cme.on && d.c.cme.src === p.dst;
     const v = d.c.lines.vty; if (port !== 22 && port !== 23) return false;
     if (v.accessClass && !this.acl(d, v.accessClass, p, true)) return false;
     const tr = v.transport || 'all'; if (port === 23) return tr === 'all' || tr.includes('telnet');
@@ -805,17 +850,20 @@ class Net {
 
 /* one-line description of a frame, for the packet list */
 function describe(f) {
+  if (f.type === 'eapol') return { proto: '802.1X', src: f.src, dst: f.dst, info: 'EAP ' + f.data.op };
   if (f.type === 'arp' || f.type === 'nd') { const a = f.data, v6 = f.type === 'nd'; return { proto: v6 ? 'ICMPv6' : 'ARP', src: a.sip || f.src, dst: a.op === 'request' ? (v6 ? 'solicited-node' : 'Broadcast') : a.tip, info: a.op === 'request' ? (v6 ? `Neighbor solicitation for ${a.tip}` : `Who has ${a.tip}? Tell ${a.sip}`) : (v6 ? `Neighbor advertisement: ${a.sip} is at ${a.smac}` : `${a.sip} is at ${a.smac}`) }; }
   const p = f.data; let proto = p.proto.toUpperCase(), info = '';
   if (p.proto === 'icmp') { if (fam(p.dst) === 6) proto = 'ICMPv6'; info = { echo: 'Echo request', 'echo-reply': 'Echo reply', 'ttl-exceeded': 'Time to live exceeded', unreachable: 'Destination net unreachable', 'host-unreachable': 'Destination host unreachable', prohibited: 'Administratively prohibited', 'port-unreachable': 'Port unreachable' }[p.icmp.type] + (p.icmp.seq ? ` seq=${p.icmp.seq}` : '') + ` ttl=${p.ttl}`; }
+  else if (p.proto === 'gre' || p.proto === 'esp') { const x = p.inner; info = p.proto === 'esp' ? `Encrypted, SPI 0x${p.esp.spi.toString(16).toUpperCase()}` : `Carries ${describe({ type: 'ipv4', data: x }).proto} ${x.src} to ${x.dst}`; }
   else {
     const l = p.l4, x = l.data || {};
     if (x.op) { proto = 'DHCP'; info = x.type[0] + x.type.slice(1).toLowerCase() + (x.ip ? ` ${x.ip}` : '') + (x.giaddr ? ` via relay ${x.giaddr}` : ''); }
     else if (x.tftp || x.syslog || x.radius || x.capwap) { proto = x.tftp ? 'TFTP' : x.syslog ? 'SYSLOG' : x.radius ? 'RADIUS' : 'CAPWAP'; info = x.tftp ? `${x.tftp} ${x.name || ''}` : x.syslog || x.radius || x.capwap; }
+    else if (x.ike) { proto = 'ISAKMP'; info = x.text || x.ike; } else if (x.esp) { proto = 'ESP'; info = `Encrypted, inside UDP 4500, SPI 0x${x.esp.spi.toString(16).toUpperCase()}`; }
     else if (x.dns) { proto = 'DNS'; info = x.dns === 'query' ? `Query A ${x.q}` : `Response ${x.q} is ${x.a || 'not found'}`; }
     else { if (x.req || x.res) proto = { 80: 'HTTP', 443: 'HTTPS', 22: 'SSH', 23: 'Telnet', 2000: 'SCCP', 1883: 'IoT', 25: 'SMTP', 110: 'POP3', 49: 'TACACS+', 9100: 'PRINT' }[x.req ? l.dport : l.sport] || proto; info = `${l.sport} > ${l.dport} [${l.flags || ''}]` + (typeof x.req === 'string' ? ' ' + x.req : x.res && x.res.status ? ' 200 OK' : ''); }
   }
   return { proto, src: p.src, dst: p.dst, info };
 }
 
-export { Net, IP, KINDS, isHost, isSwitch, isIos, short, BW, describe, newSw };
+export { Net, IP, NULL0, KINDS, isHost, isSwitch, isIos, short, BW, describe, newSw };

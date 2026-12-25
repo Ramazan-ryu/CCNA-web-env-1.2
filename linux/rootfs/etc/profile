@@ -1,0 +1,2 @@
+export PATH=/sbin:/usr/sbin:/bin:/usr/bin HOME=/root TERM=xterm; cd "$HOME"; export PS1='\u@\h:\w# '; alias ll='ls -la'
+[ -f /tmp/.hi ] || { : > /tmp/.hi; clear; echo "Real Linux $(uname -r) with BusyBox, running in your browser."; echo 'Files are lost when you close this window. "busybox" lists the programs.'; echo; }
